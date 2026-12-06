@@ -14,7 +14,7 @@ No HAP accessories are published; the plugin runs best in a child bridge with
 
 - `src/shelly/` — **vendored** Shelly protocol layer from
   [Luligu/matterbridge-shelly](https://github.com/Luligu/matterbridge-shelly)
-  **release 2.7.0** (Apache-2.0, see `NOTICE`). Keep diffs against upstream
+  **release 2.8.3** (Apache-2.0, see `NOTICE`). Keep diffs against upstream
   MINIMAL so future syncs stay easy: the only local changes are import
   rewrites (`matterbridge/logger` and `node-ansi-logger` → the local
   `./utils/logger.js` shim, `matterbridge/utils` → `./utils/index.js`,
