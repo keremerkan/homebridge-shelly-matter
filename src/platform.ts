@@ -43,6 +43,8 @@ interface KnownDevice {
   gateway?: string;
   /** The device's own RPC-over-UDP destination (Gen 2+), so the UI can point out a device configured for UDP while the option is off, or the reverse. */
   udpDestination?: string | null;
+  /** Firmware version at the last connect: cache shells carry it, so a firmware update applied live is not reverted by Homebridge at the next startup. */
+  firmware?: string;
 }
 
 const HOST_RETRY_MS = 60_000;
@@ -60,7 +62,14 @@ const PROBE_INTERVAL_MS = 30_000;
 const PROBE_TIMEOUT_MS = 5_000;
 /** How long a registration keeps waiting for the Matter server to come up. */
 const REGISTER_DEADLINE_MS = 80_000;
-const OPTIONAL_DEVICE_FIELDS = ['generation', 'pendingRotation', 'sleeping', 'transport', 'udpDestination', 'gateway'] as const;
+const OPTIONAL_DEVICE_FIELDS = ['generation', 'pendingRotation', 'sleeping', 'transport', 'udpDestination', 'gateway', 'firmware'] as const;
+
+/** Cuts a string to at most `max` UTF-8 bytes (Matter's string limits), never inside a character. */
+function truncateUtf8(value: string, max: number): string {
+  const chars = [...value];
+  while (Buffer.byteLength(chars.join('')) > max) chars.pop();
+  return chars.join('');
+}
 
 /** The device's RPC-over-UDP destination, or null when it has none (the value is peer-supplied: anything but a string counts as none). */
 function udpDestinationOf(device: ShellyDevice): string | null {
@@ -231,15 +240,37 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
   /**
    * The unregister mirror of registerVerified's bookkeeping: drops every
    * record of the accessory. On child bridges the removal completes
-   * asynchronously, like a registration - so wait until it has: re-registering
-   * the same UUID before that is rejected as a duplicate (an in-place
-   * re-register after a firmware update or rename, #5).
+   * asynchronously, like a registration - so wait until it has before the
+   * next registration changes the bridge's parts list (#5).
    */
   private async unregisterAccessory(accessory: MatterAccessory): Promise<void> {
     await this.matter.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
     for (let poll = 0; poll < 40 && !this.stopped && (await this.isRegistered(accessory)); poll++) await sleep(250);
     this.matterAccessories.delete(accessory.UUID);
     this.registeredSignatures.delete(accessory.UUID);
+  }
+
+  /**
+   * Puts an accessory's current name and firmware on its registered endpoint
+   * (the BridgedDeviceBasicInformation Homebridge composed at registration).
+   * The rest (product label) follows at the next startup, where Homebridge
+   * updates a restored endpoint from the cache shell - which carries the
+   * recorded name and firmware (devices.json).
+   */
+  private async updateBridgedInformation(accessory: MatterAccessory): Promise<void> {
+    const firmware = accessory.firmwareRevision ?? '';
+    // Same encoding as Homebridge's: major<<16 | minor<<8 | patch, only when it fits.
+    const [major, minor, patch] = (firmware.match(/^(\d+)\.(\d+)\.(\d+)/) ?? []).slice(1).map(Number);
+    const fits = major !== undefined && major <= 0xFFFF && minor <= 0xFF && patch <= 0xFF;
+    try {
+      await this.matter.updateAccessoryState(accessory.UUID, 'bridgedDeviceBasicInformation', {
+        nodeLabel: truncateUtf8(accessory.displayName, 32),
+        ...(firmware ? { softwareVersionString: truncateUtf8(firmware, 64) } : {}),
+        ...(fits ? { softwareVersion: ((major << 16) | (minor << 8) | patch) >>> 0 } : {}),
+      });
+    } catch (error) {
+      this.log.warn(`Could not update the name and firmware of ${accessory.displayName} (they update at the next restart): ${getErrorMessage(error)}`);
+    }
   }
 
   /**
@@ -383,7 +414,7 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
         }
         continue;
       }
-      const reconciled = expectedShellsFromCache(this, deviceId, cachedList, host, known?.generation ?? 0, known?.sleeping === true);
+      const reconciled = expectedShellsFromCache(this, deviceId, cachedList, host, known?.generation ?? 0, known?.sleeping === true, { name: known?.name, firmware: known?.firmware });
       if (!reconciled) continue;
       const expected = reconciled.shells;
       this.generationByDevice.set(deviceId, reconciled.generation);
@@ -931,6 +962,7 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       // Peer-supplied: only strings are persisted (the settings page renders them).
       model: typeof device.model === 'string' ? device.model : undefined,
       name: typeof device.name === 'string' ? device.name : undefined,
+      firmware: typeof device.firmware === 'string' && device.firmware !== '' ? device.firmware : undefined,
       channels: mapped.length,
       kinds: mapped.map(({ kind, total }) => (total === true ? METER_TOTAL_KIND : kind)),
       indexes: mapped.map(({ component }) => component.index),
@@ -1025,14 +1057,18 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
         }
         pushCurrentState(this, device, shell);
         attach = shell;
+      } else if (registered !== undefined) {
+        // Metadata-only difference (rename, firmware update): write the new
+        // name and firmware onto the registered endpoint. Never unregister:
+        // since Homebridge 2.5.1 that erases the endpoint's stored identity
+        // (number, uniqueId), and Apple Home re-adds it as a new accessory in
+        // the bridge's room (#25).
+        this.log.info(`Shelly ${device.id} (${accessory.displayName}) has a new name or firmware - updating it in place.`);
+        await this.updateBridgedInformation(accessory);
+        this.registeredSignatures.set(accessory.UUID, { signature, structure });
+        pushCurrentState(this, device, accessory);
+        settled = true;
       } else {
-        if (registered !== undefined) {
-          // Metadata-only difference (rename, firmware OTA) - re-register in
-          // place so controllers pick up the new BasicInformation.
-          this.log.info(`Shelly ${device.id} (${accessory.displayName}) changed since its cached registration - re-registering.`);
-          const cached = this.matterAccessories.get(accessory.UUID);
-          if (cached) await this.unregisterAccessory(cached);
-        }
         const origin = blu ? `(${device.model}) via ${blu.gateway.id}` : `(${device.model}, gen ${device.gen}) at ${device.host}`;
         this.log.info(`Registering ${accessory.displayName} ${origin} as Matter accessory.`);
         if (!(await this.registerVerified(accessory))) continue;

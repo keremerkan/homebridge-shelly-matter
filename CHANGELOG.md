@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.2] - 2026-12-06
+
+### Fixed
+
+- A Shelly firmware update or rename made Apple Home treat the accessory as a new one, in the bridge's room, after the next restart ([#25](https://github.com/keremerkan/homebridge-shelly-matter/issues/25)). The plugin re-added the accessory to pass on the new firmware version, and since Homebridge 2.5.1 a re-added accessory gets a new identity. The new firmware version and name are now written to the existing accessory, which stays where it is.
+
 ## [0.10.1] - 2026-10-18
 
 ### Fixed

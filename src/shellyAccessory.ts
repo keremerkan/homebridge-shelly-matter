@@ -1037,7 +1037,15 @@ export const cachedGenerationOf = (cachedList: MatterAccessory[]): number =>
  * a rotation never lands on an identity used before the cache was lost.
  * Returns undefined for foreign/corrupt cache entries.
  */
-export function expectedShellsFromCache(platform: ShellyMatterPlatform, deviceId: string, cachedList: MatterAccessory[], host?: string, minGeneration = 0, sleeping = false): { shells: MatterAccessory[]; generation: number } | undefined {
+export function expectedShellsFromCache(
+  platform: ShellyMatterPlatform,
+  deviceId: string,
+  cachedList: MatterAccessory[],
+  host?: string,
+  minGeneration = 0,
+  sleeping = false,
+  recorded: { name?: string | null; firmware?: string } = {},
+): { shells: MatterAccessory[]; generation: number } | undefined {
   const entry = configForDevice(platform.config, deviceId, host);
   const metering = powerMeteringEnabled(entry);
 
@@ -1097,14 +1105,17 @@ export function expectedShellsFromCache(platform: ShellyMatterPlatform, deviceId
       platform,
       deviceId,
       host,
-      // Recorded device name, else a grouped accessory's own display name
-      // (pre-deviceName caches are always grouped); the config name wins inside.
-      cachedDeviceName ?? shell.displayName,
+      // The device's name as last seen (devices.json), else the one recorded
+      // in the cache, else a grouped accessory's own display name (pre-deviceName
+      // caches are always grouped); the config name wins inside. The live name
+      // and firmware win over the cache's, which Homebridge keeps from the
+      // registration: a rename or update applied in place stays applied.
+      recorded.name ?? cachedDeviceName ?? shell.displayName,
       generation,
       [...components.values()],
       // Caches written before actuatorIndexes existed: the cached (visible) actuators.
       cachedActuatorIndexes ?? actuatorIndexesOf([...components.values()]),
-      { serialNumber: shell.serialNumber, manufacturer: shell.manufacturer, model: shell.model, firmwareRevision: shell.firmwareRevision },
+      { serialNumber: shell.serialNumber, manufacturer: shell.manufacturer, model: shell.model, firmwareRevision: recorded.firmware ?? shell.firmwareRevision },
       powerSource,
     );
 
@@ -1140,8 +1151,8 @@ function signatureOf(accessory: MatterAccessory) {
  * Signatures to decide whether a live device matches its cached registration
  * (compared only in-memory within one process, never persisted):
  * - `signature`: everything, name and firmware included, so a rename or a
- *   Shelly OTA re-registers the accessory in place (same identity) and
- *   controllers see the new values;
+ *   Shelly OTA updates the registered endpoint's BasicInformation in place
+ *   and controllers see the new values;
  * - `structure`: device types and cluster sets only. A structural change on
  *   an identity a controller already knows must NOT re-register in place -
  *   Apple Home breaks the accessory's record when a known uniqueId reappears

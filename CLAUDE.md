@@ -109,16 +109,29 @@ device table. devices.json records per-channel `kinds` for the UI.
   back (`getAccessoryState` on an attribute the accessory actually declares)
   and retries up to ~80s. Re-registering too early hits the duplicate-UUID
   error; polling first prevents it. UNREGISTERING is just as asynchronous:
-  `unregisterAccessory` polls until the accessory is gone, or the in-place
-  re-register (rename/OTA) of the same UUID is rejected as a duplicate and the
-  accessory drops off the bridge until a retry (#5, rig-reproduced 2026-10-09).
+  `unregisterAccessory` polls until the accessory is gone (#5, rig-reproduced
+  2026-10-09).
+- **Unregister = new identity (Homebridge 2.5.1+)**: since homebridge
+  f090e721 (2.5.1) a plugin unregister ERASES what matter.js stored for the
+  endpoint (endpoint number, BDBI uniqueId), so re-registering the same UUID
+  gives a NEW endpoint number + random uniqueId and Apple Home re-adds it as
+  a new accessory in the bridge's room - pre-online and live alike
+  (prod-reproduced 2026-12-06, #25: an OTA re-register cost 4 accessories
+  their rooms within minutes). Only unregister when a new identity is meant
+  (rotations, hide, Forget); NEVER to refresh an accessory.
 - **Cache-shell registration at `didFinishLaunching`**: accessories are
   re-registered from `configureMatterAccessory` shells BEFORE discovery, using
   the serializable `context` ({deviceId, partTypes, partComponents}).
   Handlers bind lazily (component resolved at command time).
   On device connect, `accessorySignatures` decides: match → `pushCurrentState`
   only; metadata-only difference (name/firmware - rename or Shelly OTA) →
-  unregister+register in place; STRUCTURAL difference (`accessoryStructure`:
+  `updateBridgedInformation` writes nodeLabel + softwareVersion(String) onto
+  the registered endpoint (never unregister, see above); devices.json records
+  `firmware` and `expectedShellsFromCache` prefers the recorded name/firmware
+  over the cache's (Homebridge keeps the registration's values in its cache;
+  its restore path then updates the BDBI from our shell, so a live update is
+  not reverted at the next startup). Part labels (descriptor tagList of
+  grouped devices) are not updated in place; STRUCTURAL difference (`accessoryStructure`:
   device types + cluster sets, names/firmware stripped) → NEVER in place
   (Apple corrupts the record of a known uniqueId reappearing with a different
   structure - #8's "unable to change settings") and never live-rotated
@@ -415,8 +428,8 @@ device table. devices.json records per-channel `kinds` for the UI.
   `fixtures/port-loopback.mjs` runs the protocol layer against a fake Gen 2
   device on a non-default port over real HTTP/WebSocket (Range Extender);
   `fixtures/deferred-rotation.mjs` runs a real platform instance against a
-  stub api through 7 simulated restarts (upgrade detect → rotation → stable →
-  OTA in place → metering off → cache loss). Keep new device payloads there,
+  stub api through 8 simulated restarts (upgrade detect → rotation → stable →
+  OTA in place + restart after it → metering off → cache loss). Keep new device payloads there,
   NOT in the session scratchpad (it gets wiped).
 - Smoke pattern: stub `api` object (registerPlatform capture, `api.matter` stub
   with uuid/deviceTypes-proxy/register/unregister/update/getAccessoryState
