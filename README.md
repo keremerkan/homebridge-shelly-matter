@@ -97,8 +97,9 @@ one confirmation moves it to tested.
 - **Battery sensors: Shelly H&T (SHHT-1) and Shelly Flood (SHWT-1)** — confirmed by field
   testing, [#6](https://github.com/keremerkan/homebridge-shelly-matter/issues/6): temperature,
   humidity, water leak, and battery level. Battery sensors sleep between reports, so readings
-  update when the device wakes (periodically or on change), not continuously. Newer sensor
-  generations (Plus H&T, H&T Gen3, Flood Gen4) are implemented but not hardware-confirmed.
+  update when the device wakes (periodically or on change), not continuously. The Shelly Flood
+  Gen4 and Flood S Gen4 are confirmed by field testing as of 0.11.1 ([#27](https://github.com/keremerkan/homebridge-shelly-matter/pull/27)).
+  The newer H&T generations (Plus H&T, H&T Gen3) are implemented but not hardware-confirmed.
   The Shelly Door/Window 2 (contact, light level, temperature, battery) is confirmed by
   field testing as of 0.9.0 ([#10](https://github.com/keremerkan/homebridge-shelly-matter/issues/10));
   its vibration detection can be exposed as a motion sensor with `vibrationAsMotion`
@@ -180,13 +181,14 @@ tester · 🟡 implemented, awaiting a hardware confirmation · ⏳ planned, [as
 | Shelly Pro Dimmer 1PM, Shelly Dimmer Gen4 | `shellyprodm1pm`, `shellydimmerg4` | dimmable light + power/energy | ✅ [#24](https://github.com/keremerkan/homebridge-shelly-matter/issues/24) |
 | Shelly H&T (SHHT-1) | `shellyht` | temperature + humidity + battery | ✅ [#6](https://github.com/keremerkan/homebridge-shelly-matter/issues/6) |
 | Shelly Flood (SHWT-1) | `shellyflood` | water leak + temperature + battery | ✅ [#6](https://github.com/keremerkan/homebridge-shelly-matter/issues/6) |
+| Shelly Flood Gen4, Shelly Flood S Gen4 | `shellyfloodg4`, `shellyfloodsg4` | water leak + battery | ✅ [#27](https://github.com/keremerkan/homebridge-shelly-matter/pull/27) |
 | Shelly 2.5 (relay mode) | `shellyswitch25` | 2× light / outlet / switch | ✅ [#8](https://github.com/keremerkan/homebridge-shelly-matter/issues/8) |
 | Shelly 2.5 (roller mode) | `shellyswitch25` | window covering + power/energy | ✅ [#11](https://github.com/keremerkan/homebridge-shelly-matter/issues/11) |
 | Other Gen 1 relays/plugs (1L, 1PM, 2, 4Pro, Plug, Plug S) | `shelly1l`, `shelly1pm`, `shellyplug` … | light / outlet / switch + power/energy where the device meters | 🟡 |
 | Gen 2+ relays (Plus 1PM, Plus 2PM switch, Pro 1/1PM/2/3, Minis, Gen3/Gen4 models, outdoor plugs) | `shellyplus1pm`, `shellyplus2pm`, `shellypro1pm`, `shellypro3`, `shelly1g3`, `shelly1mini`, `shellyplugsg3` … | light / outlet / switch + power/energy where measured | 🟡 |
 | Other covers / rollers (Plus/Pro 2PM cover profile, Pro Dual Cover, Shutter) | `shellyplus2pm`, `shellypro2cover`, `shellyshutter` … | window covering + power/energy where measured | 🟡 |
 | Other dimmers (Dimmer 1, Plus Wall Dimmer, 0-10V/DALI dimmers, Dimmer Gen3, Pro Dimmer 2PM, Duo, Vintage) | `shellydimmer`, `shellypluswdus`, `shellyplus010v`, `shellyddimmerg3`, `shellydimmerg3`, `shellyprodm2pm`, `shellybulbduo`, `shellyvintage` … | dimmable light | 🟡 |
-| Newer H&T / Flood generations (Plus H&T, H&T Gen3, Flood Gen4) | `shellyplusht`, `shellyhtg3`, `shellyfloodg4` | temperature + humidity / water leak + battery | 🟡 |
+| Newer H&T generations (Plus H&T, H&T Gen3) | `shellyplusht`, `shellyhtg3` | temperature + humidity + battery | 🟡 |
 | Shelly Door/Window 2 | `shellydw2` | contact + light level + temperature + battery (vibration as motion, opt-in) | ✅ [#10](https://github.com/keremerkan/homebridge-shelly-matter/issues/10) |
 | Shelly Door/Window 1 | `shellydw` | contact + light level + battery (vibration as motion, opt-in) | 🟡 |
 | Shelly Plus Smoke, Shelly Smoke (Gen 1) | `shellyplussmoke`, `shellysmoke` | smoke alarm + battery | 🟡 |
@@ -276,7 +278,7 @@ their reports there instead:
 
 Which transport for which device:
 
-- **Battery devices (Plus H&T, H&T Gen3, Flood Gen4, Plus Smoke): use UDP.** They
+- **Battery devices (Plus H&T, H&T Gen3, Flood Gen4, Flood S Gen4, Plus Smoke): use UDP.** They
   sleep and cannot hold a WebSocket, so this is the simplest way to receive
   their reports (not hardware-confirmed yet).
 - **Always-connected devices: WebSocket is the better default.** It is

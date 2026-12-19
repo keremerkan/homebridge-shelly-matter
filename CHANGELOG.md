@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.1] - 2026-12-19
+
+### Fixed
+
+- Water leaks detected by the Shelly Flood Gen4 and Flood S Gen4 were never reported ([#27](https://github.com/keremerkan/homebridge-shelly-matter/pull/27), thanks @lioramsalem): the sensor appeared in Apple Home but always showed no leak. If you rely on one of these sensors, please update.
+
+### Changed
+
+- The Shelly Flood Gen4 and Flood S Gen4 are confirmed by field testing ([#27](https://github.com/keremerkan/homebridge-shelly-matter/pull/27)).
+
 ## [0.11.0] - 2026-12-10
 
 ### Changed
