@@ -83,8 +83,8 @@ one confirmation moves it to tested.
   - Live power (W), voltage, current
   - Cumulative energy (kWh), including returned energy where the device measures it
 - Multi-channel devices appear as **independent accessories per channel by default**, so each channel can live in its own room; set `splitChannels: false` to group them into a single accessory with a control per channel.
-- **Shelly Gen 1 relays and the Dimmer 2** (Shelly 1, 2.5 in relay mode, Dimmer 2 — confirmed by field
-  testing, [#4](https://github.com/keremerkan/homebridge-shelly-matter/issues/4), [#8](https://github.com/keremerkan/homebridge-shelly-matter/issues/8)): on/off, dimmer brightness,
+- **Shelly Gen 1 relays and the Dimmer 2** (Shelly 1, 1PM, 2.5 in relay mode, Dimmer 2 — confirmed by field
+  testing, [#4](https://github.com/keremerkan/homebridge-shelly-matter/issues/4), [#8](https://github.com/keremerkan/homebridge-shelly-matter/issues/8), [#28](https://github.com/keremerkan/homebridge-shelly-matter/issues/28)): on/off, dimmer brightness,
   and live state updates from the wall switch over CoIoT (see the Gen 1 note below).
   Gen 1 power metering (1PM, 2.5, Plug S, Dimmer 2, EM/3EM meters) is mapped as of 0.8.0 -
   note that Gen 1 relay/dimmer energy counters reset when the device reboots (device behavior).
@@ -133,7 +133,7 @@ one confirmation moves it to tested.
   confirmed Shelly 2.5 in roller mode, but no hardware confirmation yet.
 - **Other Gen 2+ dimmers** (Plus Wall Dimmer, 0-10V Dimmer, Dimmer Gen3, Pro Dimmer 2PM):
   on/off and brightness.
-- **Other Gen 1 models** (1L, 1PM, 2, 4Pro, Gen 1 plugs): same protocol paths as the
+- **Other Gen 1 models** (1L, 2, 4Pro, Gen 1 plugs): same protocol paths as the
   tested Gen 1 devices, but no hardware confirmation yet.
 - **Smoke sensors** (Plus Smoke, Shelly Smoke Gen 1): smoke alarm and battery level.
 
@@ -172,6 +172,7 @@ tester · 🟡 implemented, awaiting a hardware confirmation · ⏳ planned, [as
 | Device | Device id starts with | Exposed as | Status |
 |---|---|---|---|
 | Shelly 1 | `shelly1` | light / outlet / switch | ✅ [#4](https://github.com/keremerkan/homebridge-shelly-matter/issues/4) |
+| Shelly 1PM (Gen 1) | `shelly1pm` | light / outlet / switch + power/energy | ✅ [#28](https://github.com/keremerkan/homebridge-shelly-matter/issues/28) |
 | Shelly Plus 1 | `shellyplus1` | light / outlet / switch | ✅ |
 | Shelly Plus Plug S | `shellyplusplugs` | outlet + power/energy | ✅ |
 | Shelly Plug S MTR Gen3, Power Strip 4 Gen4 | `shellyplugsg3`, `shellypstripg4` | light / outlet / switch + power/energy (the strip: 4 channels) | ✅ [#21](https://github.com/keremerkan/homebridge-shelly-matter/issues/21) |
@@ -184,7 +185,7 @@ tester · 🟡 implemented, awaiting a hardware confirmation · ⏳ planned, [as
 | Shelly Flood Gen4, Shelly Flood S Gen4 | `shellyfloodg4`, `shellyfloodsg4` | water leak + battery | ✅ [#27](https://github.com/keremerkan/homebridge-shelly-matter/pull/27) |
 | Shelly 2.5 (relay mode) | `shellyswitch25` | 2× light / outlet / switch | ✅ [#8](https://github.com/keremerkan/homebridge-shelly-matter/issues/8) |
 | Shelly 2.5 (roller mode) | `shellyswitch25` | window covering + power/energy | ✅ [#11](https://github.com/keremerkan/homebridge-shelly-matter/issues/11) |
-| Other Gen 1 relays/plugs (1L, 1PM, 2, 4Pro, Plug, Plug S) | `shelly1l`, `shelly1pm`, `shellyplug` … | light / outlet / switch + power/energy where the device meters | 🟡 |
+| Other Gen 1 relays/plugs (1L, 2, 4Pro, Plug, Plug S) | `shelly1l`, `shellyplug` … | light / outlet / switch + power/energy where the device meters | 🟡 |
 | Gen 2+ relays (Plus 1PM, Plus 2PM switch, Pro 1/1PM/2/3, Minis, Gen3/Gen4 models, outdoor plugs) | `shellyplus1pm`, `shellyplus2pm`, `shellypro1pm`, `shellypro3`, `shelly1g3`, `shelly1mini`, `shellyplugsg3` … | light / outlet / switch + power/energy where measured | 🟡 |
 | Other covers / rollers (Plus/Pro 2PM cover profile, Pro Dual Cover, Shutter) | `shellyplus2pm`, `shellypro2cover`, `shellyshutter` … | window covering + power/energy where measured | 🟡 |
 | Other dimmers (Dimmer 1, Plus Wall Dimmer, 0-10V/DALI dimmers, Dimmer Gen3, Pro Dimmer 2PM, Duo, Vintage) | `shellydimmer`, `shellypluswdus`, `shellyplus010v`, `shellyddimmerg3`, `shellydimmerg3`, `shellyprodm2pm`, `shellybulbduo`, `shellyvintage` … | dimmable light | 🟡 |
