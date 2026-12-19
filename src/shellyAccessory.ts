@@ -220,6 +220,8 @@ const PROPERTY_MAP: PropertyRow[] = [
   // Gen 2+ humidity components (H&T Gen3, add-on probes) report `rh`.
   { property: 'rh', cluster: 'relativeHumidityMeasurement', convert: (v) => (isValidNumber(v, 0, 100) ? { measuredValue: Math.round(v * 100) } : undefined), kinds: ['humidity'] },
   { property: 'flood', cluster: 'booleanState', convert: (v) => (typeof v === 'boolean' ? { stateValue: v } : undefined), kinds: ['flood'] },
+  // Gen 2+ Flood components report leak state as alarm (Gen 1 uses flood).
+  { property: 'alarm', cluster: 'booleanState', convert: (v) => (typeof v === 'boolean' ? { stateValue: v } : undefined), kinds: ['flood'] },
   // Door/Window: the protocol layer keeps the magnet state on the 'sensor'
   // component as contact_open; Matter's ContactSensor is true when CLOSED.
   { property: 'contact_open', cluster: 'booleanState', convert: (v) => (typeof v === 'boolean' ? { stateValue: !v } : undefined), kinds: ['contact'] },
