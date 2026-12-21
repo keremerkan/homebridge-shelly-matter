@@ -50,11 +50,40 @@ const liftFromPosition = (pos: number): number => Math.round((100 - pos) * 100);
 const positionFromLift = (lift: number): number => Math.round(100 - lift / 100);
 
 // Matter WindowCovering MovementStatus: 0 stopped, 1 opening, 2 closing.
-const OPERATIONAL_STATUS: Record<string, { global: number; lift: number }> = {
-  opening: { global: 1, lift: 1 },
-  closing: { global: 2, lift: 2 },
-};
 const OPERATIONAL_STOPPED = { global: 0, lift: 0 };
+const OPENING = { status: { global: 1, lift: 1 }, end: 0 };
+const CLOSING = { status: { global: 2, lift: 2 }, end: 10_000 };
+/**
+ * The cover states that mean movement (`end` = the lift it moves toward), per
+ * generation: a Gen 1 roller is "open" / "close" WHILE it moves and "stop" at
+ * rest; a Gen 2+ cover at rest is "open" / "closed" / "stopped".
+ */
+const COVER_MOVEMENT_GEN1: Record<string, typeof OPENING> = { open: OPENING, close: CLOSING };
+const COVER_MOVEMENT_GEN2: Record<string, typeof OPENING> = { opening: OPENING, closing: CLOSING };
+/** The lift a controller asked a cover to go to, until the cover rests: the device does not report every target. */
+const commandedLift = new WeakMap<ShellyComponent, number>();
+
+/**
+ * A cover's whole Matter state, recomputed when its position or state changes.
+ * Apple Home shows "Opening..." / "Closing..." for as long as the target
+ * differs from the current position, and nothing but this moves the target
+ * when the cover is moved by its wall switch or the Shelly app, or stops short
+ * of the requested position (#30): at rest it targets where it is.
+ * `changed` just updated with `value`, which `setValue` emits before storing.
+ */
+function coverFragment(component: ShellyComponent | undefined, changed: 'current_pos' | 'state', value: ShellyDataType): ClusterState {
+  const valueOf = (property: string): ShellyDataType => (property === changed ? value : component?.hasProperty(property) ? component.getValue(property) : undefined);
+  const movement = (component?.device.gen === 1 ? COVER_MOVEMENT_GEN1 : COVER_MOVEMENT_GEN2)[String(valueOf('state'))];
+  if (component && !movement) commandedLift.delete(component);
+  const operationalStatus = movement?.status ?? OPERATIONAL_STOPPED;
+  const position = valueOf('current_pos');
+  // Not calibrated: the position is missing or out of range.
+  if (!isValidNumber(position, 0, 100)) return { operationalStatus };
+  const lift = liftFromPosition(position);
+  const target = movement ? (component && commandedLift.get(component)) ?? movement.end : lift;
+  return { operationalStatus, currentPositionLiftPercent100ths: lift, targetPositionLiftPercent100ths: target };
+}
+
 /**
  * WindowCovering ConfigStatus for a position-aware lift: Homebridge composes
  * the cluster's Lift feature from the position attributes but adds
@@ -206,8 +235,8 @@ const PROPERTY_MAP: PropertyRow[] = [
   // RGBW: the color shown is rgb + white, so either channel changing recomputes it.
   { property: 'rgb', cluster: 'colorControl', convert: (v, c) => colorFragment(c, 'rgb', v), kinds: ['color'] },
   { property: 'white', cluster: 'colorControl', convert: (v, c) => (c?.hasProperty('rgb') ? colorFragment(c, 'white', v) : undefined), kinds: ['color'] },
-  { property: 'current_pos', cluster: 'windowCovering', convert: (v) => (isValidNumber(v, 0, 100) ? { currentPositionLiftPercent100ths: liftFromPosition(v) } : undefined), kinds: ['cover'] },
-  { property: 'state', cluster: 'windowCovering', convert: (v) => (typeof v === 'string' ? { operationalStatus: OPERATIONAL_STATUS[v] ?? OPERATIONAL_STOPPED } : undefined), kinds: ['cover'] },
+  { property: 'current_pos', cluster: 'windowCovering', convert: (v, c) => coverFragment(c, 'current_pos', v), kinds: ['cover'] },
+  { property: 'state', cluster: 'windowCovering', convert: (v, c) => coverFragment(c, 'state', v), kinds: ['cover'] },
   { property: 'apower', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, 0) ? { activePower: milli(v) } : undefined), metered: true },
   { property: 'voltage', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, 0) ? { voltage: milli(v) } : undefined), metered: true },
   { property: 'current', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, 0) ? { activeCurrent: milli(v) } : undefined), metered: true },
@@ -532,8 +561,6 @@ function clustersFor(component: ShellyComponent, token: PartToken, metering: boo
   // Seed the clusters at rest and let the map's own rows overwrite when the device reports.
   const clusters = clustersAtRest(token);
   applySnapshot(clusters, component, token, metering);
-  // A cover that is not moving should target where it is.
-  if (PART_SHAPES[token].kind === 'cover') clusters.windowCovering.targetPositionLiftPercent100ths = clusters.windowCovering.currentPositionLiftPercent100ths;
   return clusters;
 }
 
@@ -619,9 +646,13 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
     };
   }
   if (kind === 'cover') {
-    const cover = (action: string) => {
+    /** The cover to command, with the lift it is asked to go to (none = the end it moves toward, or a stop). */
+    const cover = (action: string, lift?: number) => {
       const component = resolve(action);
-      return isCoverComponent(component) ? component : undefined;
+      if (!isCoverComponent(component)) return undefined;
+      if (lift === undefined) commandedLift.delete(component);
+      else commandedLift.set(component, lift);
+      return component;
     };
     // The WindowCovering behavior updates Matter state itself after a handler
     // succeeds, so no optimistic push is needed here.
@@ -630,7 +661,7 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
         upOrOpen: () => cover('open')?.Open(),
         downOrClose: () => cover('close')?.Close(),
         stopMotion: () => cover('stop')?.Stop(),
-        goToLiftPercentage: (request: { liftPercent100thsValue: number }) => cover('position')?.GoToPosition(positionFromLift(request.liftPercent100thsValue)),
+        goToLiftPercentage: ({ liftPercent100thsValue: lift }: { liftPercent100thsValue: number }) => cover('position', lift)?.GoToPosition(positionFromLift(lift)),
       },
     };
   }

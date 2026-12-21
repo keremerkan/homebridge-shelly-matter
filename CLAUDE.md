@@ -425,6 +425,8 @@ device table. devices.json records per-channel `kinds` for the UI.
   covers color conversions, mapping, handlers and the color-temperature echo;
   `fixtures/blu.mjs` / `fixtures/blu-platform.mjs` cover BLU devices (mapping,
   handlers, cache round trip; real platform restart + devices.json rows);
+  `fixtures/cover.mjs` runs covers against a real matter.js endpoint (#30:
+  target must equal current at rest);
   `fixtures/port-loopback.mjs` runs the protocol layer against a fake Gen 2
   device on a non-default port over real HTTP/WebSocket (Range Extender);
   `fixtures/deferred-rotation.mjs` runs a real platform instance against a
