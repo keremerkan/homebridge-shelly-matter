@@ -91,8 +91,8 @@ one confirmation moves it to tested.
 - **Shelly Pro Dimmer 1PM and Dimmer Gen4** — confirmed by field testing,
   [#24](https://github.com/keremerkan/homebridge-shelly-matter/issues/24): on/off, brightness
   and power metering.
-- **Shelly 2.5 in roller mode** — confirmed by field testing,
-  [#11](https://github.com/keremerkan/homebridge-shelly-matter/issues/11): open/close/stop,
+- **Shelly 2.5 in roller mode and 2PM Gen4 in cover mode** — confirmed by field testing,
+  [#11](https://github.com/keremerkan/homebridge-shelly-matter/issues/11), [#30](https://github.com/keremerkan/homebridge-shelly-matter/issues/30): open/close/stop,
   target position, position and movement state, power metering.
 - **Battery sensors: Shelly H&T (SHHT-1) and Shelly Flood (SHWT-1)** — confirmed by field
   testing, [#6](https://github.com/keremerkan/homebridge-shelly-matter/issues/6): temperature,
@@ -129,8 +129,8 @@ one confirmation moves it to tested.
 
 ### Supported, not yet tested on real hardware
 
-- **Other covers / rollers** (2PM in cover profile, Plus Shutter): same cover mapping as the
-  confirmed Shelly 2.5 in roller mode, but no hardware confirmation yet.
+- **Other covers / rollers** (other 2PM models in cover profile, Pro Dual Cover, Shutter): same cover
+  mapping as the confirmed Shelly 2.5 and 2PM Gen4, but no hardware confirmation yet.
 - **Other Gen 2+ dimmers** (Plus Wall Dimmer, 0-10V Dimmer, Dimmer Gen3, Pro Dimmer 2PM):
   on/off and brightness.
 - **Other Gen 1 models** (1L, 2, 4Pro, Gen 1 plugs): same protocol paths as the
@@ -187,7 +187,8 @@ tester · 🟡 implemented, awaiting a hardware confirmation · ⏳ planned, [as
 | Shelly 2.5 (roller mode) | `shellyswitch25` | window covering + power/energy | ✅ [#11](https://github.com/keremerkan/homebridge-shelly-matter/issues/11) |
 | Other Gen 1 relays/plugs (1L, 2, 4Pro, Plug, Plug S) | `shelly1l`, `shellyplug` … | light / outlet / switch + power/energy where the device meters | 🟡 |
 | Gen 2+ relays (Plus 1PM, Plus 2PM switch, Pro 1/1PM/2/3, Minis, Gen3/Gen4 models, outdoor plugs) | `shellyplus1pm`, `shellyplus2pm`, `shellypro1pm`, `shellypro3`, `shelly1g3`, `shelly1mini`, `shellyplugsg3` … | light / outlet / switch + power/energy where measured | 🟡 |
-| Other covers / rollers (Plus/Pro 2PM cover profile, Pro Dual Cover, Shutter) | `shellyplus2pm`, `shellypro2cover`, `shellyshutter` … | window covering + power/energy where measured | 🟡 |
+| Shelly 2PM Gen4 (cover profile) | `shelly2pmg4` | window covering + power/energy | ✅ [#30](https://github.com/keremerkan/homebridge-shelly-matter/issues/30) |
+| Other covers / rollers (Plus/Pro/Gen3 2PM cover profile, Pro Dual Cover, Shutter) | `shellyplus2pm`, `shellypro2cover`, `shellyshutter` … | window covering + power/energy where measured | 🟡 |
 | Other dimmers (Dimmer 1, Plus Wall Dimmer, 0-10V/DALI dimmers, Dimmer Gen3, Pro Dimmer 2PM, Duo, Vintage) | `shellydimmer`, `shellypluswdus`, `shellyplus010v`, `shellyddimmerg3`, `shellydimmerg3`, `shellyprodm2pm`, `shellybulbduo`, `shellyvintage` … | dimmable light | 🟡 |
 | Newer H&T generations (Plus H&T, H&T Gen3) | `shellyplusht`, `shellyhtg3` | temperature + humidity + battery | 🟡 |
 | Shelly Door/Window 2 | `shellydw2` | contact + light level + temperature + battery (vibration as motion, opt-in) | ✅ [#10](https://github.com/keremerkan/homebridge-shelly-matter/issues/10) |

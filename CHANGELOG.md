@@ -5,12 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.11.2-beta.1] - 2026-12-21
+## [0.11.2] - 2026-12-22
 
 ### Fixed
 
 - Covers stayed at "Closing..." or "Opening..." in Apple Home although they had stopped ([#30](https://github.com/keremerkan/homebridge-shelly-matter/issues/30)): moving a cover with its wall switch or the Shelly app never updated the position Home expects it to reach, and neither did stopping it on the way.
 - Gen 1 rollers (Shelly 2.5) were never shown as moving.
+
+### Changed
+
+- The Shelly 2PM Gen4 in cover mode is confirmed by field testing ([#30](https://github.com/keremerkan/homebridge-shelly-matter/issues/30)).
 
 ## [0.11.1] - 2026-12-19
 
