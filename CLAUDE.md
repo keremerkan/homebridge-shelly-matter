@@ -43,7 +43,8 @@ No HAP accessories are published; the plugin runs best in a child bridge with
   its `fetch` wrapper and keeps the abort timer armed through the 401 retry
   and the body read; `devicepower:N` components
   limited to 0-15 and one sleeping-device refresh at a time, every 30 s
-  (`shellyDevice.ts`). Do not refactor or "improve" this layer. Since 2.7.0
+  (`shellyDevice.ts`); `wsClient.ts` `stop()` keeps a no-op 'error' listener (a
+  socket stopped while connecting emits 'error' later, which crashed the process). Do not refactor or "improve" this layer. Since 2.7.0
   the layer takes host and port separately (`ShellyDevice.create`,
   `shellyFetch`, `setHost`; port 443 = https/wss); the plugin keeps addresses
   as `host` or `host:port` (Range Extender, issue #5) in config and
@@ -427,6 +428,8 @@ device table. devices.json records per-channel `kinds` for the UI.
   handlers, cache round trip; real platform restart + devices.json rows);
   `fixtures/cover.mjs` runs covers against a real matter.js endpoint (#30:
   target must equal current at rest);
+  `fixtures/regressions.mjs` holds one-off bugs (socket stop crash, hostname-only
+  entries vs mDNS sightings, changes before updates are attached, negative power);
   `fixtures/port-loopback.mjs` runs the protocol layer against a fake Gen 2
   device on a non-default port over real HTTP/WebSocket (Range Extender);
   `fixtures/deferred-rotation.mjs` runs a real platform instance against a

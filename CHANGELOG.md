@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Covers stayed at "Closing..." or "Opening..." in Apple Home although they had stopped ([#30](https://github.com/keremerkan/homebridge-shelly-matter/issues/30)): moving a cover with its wall switch or the Shelly app never updated the position Home expects it to reach, and neither did stopping it on the way.
 - Gen 1 rollers (Shelly 2.5) were never shown as moving.
+- The plugin could crash when a Shelly got a new IP address while the plugin was still trying to connect to the old one.
+- A device configured only by its hostname (without a device id) could be re-created in Apple Home at every restart, once it was also discovered on the network.
+- A change made while Homebridge was starting could be missing in Apple Home until the device's next change.
+- Power fed back through a relay, plug or PM Mini (a negative reading, such as a balcony solar system) was ignored, so the last positive reading stayed.
 
 ### Changed
 

@@ -360,6 +360,9 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
         // Seed the in-memory list so a save never drops devices that have
         // not been re-sighted this session (e.g. sleeping battery sensors).
         this.knownDevices.set(device.id, device);
+        // Added from a host-only entry before: it keeps that entry's settings
+        // even if mDNS finds the device first, by its IP.
+        if (deviceConfigs(this.config).some((entry) => entry.device === undefined && entry.host !== undefined && entry.host === device.host)) this.configuredHostById.set(device.id, device.host);
         // The persisted generation is the floor for every identity built
         // this session - a rotation must never land on a used identity,
         // even when the accessory cache that recorded it is gone.
@@ -464,16 +467,19 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       // Record every sighting - including hidden devices, so the
       // settings UI can list them for un-hiding.
       if (discovered.gen === 1) this.shelly?.coapServer.start();
-      this.rememberDevice({ id: discovered.id, host: discovered.host, gen: discovered.gen });
-      if (this.isHidden(discovered.id, discovered.host)) {
+      // A host-only entry's host is what gets recorded, not the sighted IP: the
+      // next startup resolves the entry by it, and a miss rotates the identity.
+      const host = this.configHost(discovered);
+      this.rememberDevice({ id: discovered.id, host, gen: discovered.gen });
+      if (this.isHidden(discovered.id, host)) {
         this.log.debug(`Shelly ${discovered.id} is configured as hidden - skipping.`);
         return;
       }
       const existing = this.shelly?.getDevice(discovered.id);
       if (existing) {
-        // A device added from a host-only entry stays on the configured host
+        // A device connected through its host-only entry's host stays on it
         // (a hostname keeps resolving to the device's current IP).
-        if (addressOf(existing) !== addressOf(discovered) && !this.configuredHostById.has(existing.id)) {
+        if (addressOf(existing) !== addressOf(discovered) && this.configuredHostById.get(existing.id) !== addressOf(existing)) {
           this.log.warn(`Shelly ${discovered.id} moved from ${addressOf(existing)} to ${addressOf(discovered)} - reconnecting.`);
           existing.wsClient?.stop();
           existing.setHost(discovered.host, discovered.port);
@@ -931,6 +937,8 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       this.attachTimer = undefined;
       for (const { device, accessory } of this.pendingUpdateAttach.splice(0)) {
         attachComponentUpdates(this, device, accessory);
+        // Whatever changed since the registration was not forwarded.
+        pushCurrentState(this, device, accessory);
       }
     }, ATTACH_SETTLE_MS);
   }

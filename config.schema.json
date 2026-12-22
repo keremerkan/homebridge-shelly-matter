@@ -4,7 +4,7 @@
   "singular": true,
   "customUi": true,
   "customUiPath": "./homebridge-ui",
-  "headerDisplay": "Exposes Shelly devices to Apple Home over Matter, including live power and energy metering (iOS 27+). Requires Homebridge v2.2.0+ with Matter enabled on the bridge.",
+  "headerDisplay": "Exposes Shelly devices to Apple Home over Matter, including live power and energy metering (iOS 27+). Requires Homebridge v2.3.0+ with Matter enabled on the bridge.",
   "schema": {
     "type": "object",
     "properties": {

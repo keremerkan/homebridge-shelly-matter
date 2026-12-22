@@ -468,6 +468,8 @@ export class WsClient extends EventEmitter<WsClientEvent> {
     this._isConnecting = false;
     this._isConnected = false;
     this.wsClient.removeAllListeners();
+    // local change: a socket stopped while connecting still emits 'error' (failed connect, or the terminate above) - unhandled, it would crash the process
+    this.wsClient.on('error', () => {});
     this.wsClient = undefined;
     this.log.debug(`Stopped ws client for Shelly device ${hk}${this.wsDeviceId}${db} host ${zb}${this.wsHost}${db} port ${CYAN}${this.wsPort}${db}`);
 

@@ -110,12 +110,6 @@ const colorTempWrites = new WeakMap<ShellyComponent, { rgb: string; white: numbe
 const knownHueSat = new WeakMap<ShellyComponent, { hue: number; saturation: number }>();
 
 /**
- * Gen 2+ RGB/RGBW color in one RGB.Set / RGBW.Set call (the vendored ColorRGB
- * cannot set the RGBW white channel). `white` given = a color temperature,
- * sent as its own mix; without it an RGBW color moves its white part to the
- * white channel.
- */
-/**
  * Brightness plus on in ONE request (the vendored Level only sets the
  * brightness, which leaves an off light off; Level then On would flash the
  * old brightness). Gen 1: `light/0?turn=on&brightness=`, Gen 2+: `<Light|RGB|RGBW>.Set`.
@@ -128,6 +122,12 @@ function turnOnAtLevel(component: ShellyComponent, brightness: number): void {
   void shellyFetch(device.shelly, device.log, device.host, device.port, method, params);
 }
 
+/**
+ * Gen 2+ RGB/RGBW color in one RGB.Set / RGBW.Set call (the vendored ColorRGB
+ * cannot set the RGBW white channel). `white` given = a color temperature,
+ * sent as its own mix; without it an RGBW color moves its white part to the
+ * white channel.
+ */
 function setLightColor(component: ShellyComponent, color: Rgb, colorTempWhite?: number): void {
   const { rgb, white } = colorTempWhite !== undefined || component.name !== 'Rgbw' ? { rgb: color, white: colorTempWhite ?? 0 } : rgbToRgbw(color);
   if (colorTempWhite !== undefined) colorTempWrites.set(component, { rgb: JSON.stringify(rgb), white });
@@ -237,7 +237,8 @@ const PROPERTY_MAP: PropertyRow[] = [
   { property: 'white', cluster: 'colorControl', convert: (v, c) => (c?.hasProperty('rgb') ? colorFragment(c, 'white', v) : undefined), kinds: ['color'] },
   { property: 'current_pos', cluster: 'windowCovering', convert: (v, c) => coverFragment(c, 'current_pos', v), kinds: ['cover'] },
   { property: 'state', cluster: 'windowCovering', convert: (v, c) => coverFragment(c, 'state', v), kinds: ['cover'] },
-  { property: 'apower', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, 0) ? { activePower: milli(v) } : undefined), metered: true },
+  // Negative while the load feeds power back (balcony solar, PM Mini on an inverter).
+  { property: 'apower', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v) ? { activePower: milli(v) } : undefined), metered: true },
   { property: 'voltage', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, 0) ? { voltage: milli(v) } : undefined), metered: true },
   { property: 'current', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, 0) ? { activeCurrent: milli(v) } : undefined), metered: true },
   { property: 'aenergy', cluster: 'electricalEnergyMeasurement', convert: energyFragment('Imported'), metered: true, throttled: true },

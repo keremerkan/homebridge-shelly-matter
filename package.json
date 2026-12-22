@@ -48,7 +48,7 @@
     "@homebridge/plugin-ui-utils": "^2.2.5",
     "coap": "1.6.0",
     "multicast-dns": "7.2.5",
-    "ws": "8.21.1"
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "@types/multicast-dns": "^7.2.4",
