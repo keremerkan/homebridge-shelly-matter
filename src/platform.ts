@@ -1,4 +1,6 @@
+import { lookup } from 'node:dns/promises';
 import { promises as fs, readFileSync, writeFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import path from 'node:path';
@@ -12,6 +14,7 @@ import { DATA_DIR, DEVICES_FILE, FORGET_FILE, MIN_HOMEBRIDGE, PLATFORM_NAME, PLU
 import { accessorySignatures, attachComponentUpdates, buildShellyAccessories, cachedAccessoryDeviceId, cachedGenerationOf, expectedShellsFromCache, mappedComponents, pushCurrentState, uuidsOf } from './shellyAccessory.js';
 import type { DiscoveredDevice } from './shelly/mdnsScanner.js';
 import { Shelly } from './shelly/shelly.js';
+import { shellyFetch } from './shelly/shellyFetch.js';
 import type { ShellyComponent } from './shelly/shellyComponent.js';
 import { deepEqual, getErrorMessage } from './shelly/utils/index.js';
 import { WsClient } from './shelly/wsClient.js';
@@ -136,7 +139,9 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
   /**
    * Devices added from a HOST-ONLY config entry, keyed by device id: config
    * lookups must keep using the entry's host string (a hostname, say) even
-   * after mDNS reports the device's IP, or the entry stops resolving.
+   * after mDNS reports the device's IP, or the entry stops resolving. Also
+   * holds the hostname of Gen 1 devices, which are connected by IP (see
+   * connectByIp).
    */
   private readonly configuredHostById = new Map<string, string>();
   /** Hosts already reported unreachable once - later failures log at debug (sleeping sensors are unreachable most of the time). */
@@ -682,9 +687,10 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       }
       const device = this.shelly?.getDevice(deviceId) ?? this.bluDevices.get(deviceId)?.gateway;
       if (!device) return; // never connected: its registration marks it reachable
-      this.probeOnce(device, (reachable) => {
+      // A hostname may point to a new IP by now.
+      void this.connectByIp(device).then(() => this.probeOnce(device, (reachable) => {
         if (reachable) for (const id of this.idsBehind(device)) this.setReachable(id, true);
-      });
+      }));
     }, this.probeIntervalMs);
     this.recoveryTimers.set(deviceId, timer);
   }
@@ -776,7 +782,31 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       device.destroy();
       return;
     }
+    if (device.gen === 1 && !isIP(name) && !name.endsWith('.json')) this.configuredHostById.set(device.id, host);
+    await this.connectByIp(device);
     await this.shelly.addDevice(device);
+  }
+
+  /**
+   * Gen 1 reports (CoIoT) arrive from the device's IP and are matched to a
+   * device by it, so a device configured by hostname is connected by the IP
+   * the name resolves to; config and devices.json keep the hostname. The
+   * address must answer as this device (a stale DNS entry must not replace a
+   * working address) - except for a sleeping device, which rarely answers.
+   */
+  private async connectByIp(device: ShellyDevice): Promise<void> {
+    const { host: name, port } = splitAddress(this.configuredHostById.get(device.id) ?? '');
+    if (!this.shelly || device.gen !== 1 || name === '' || isIP(name) || name.endsWith('.json')) return;
+    try {
+      const { address } = await lookup(name, { family: 4 });
+      if (address === device.host) return;
+      if (!device.sleepMode && (await shellyFetch(this.shelly, this.shellyLog, address, port, 'shelly'))?.mac !== device.mac) return;
+      device.setHost(address, port);
+      this.log.debug(`Shelly ${device.id}: ${name} is ${address}.`);
+      if (this.shelly.getDevice(device.id) === device) void this.shelly.coapServer.registerDevice(address, device.id, device.sleepMode);
+    } catch (error) {
+      this.log.debug(`Could not resolve ${name}: ${getErrorMessage(error)}`);
+    }
   }
 
   /**
@@ -808,6 +838,8 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
     }
     const { host: name, port } = splitAddress(host);
     device.setHost(name, port);
+    if (device.gen === 1 && !isIP(name)) this.configuredHostById.set(device.id, host);
+    await this.connectByIp(device);
     device.cached = true;
     device.online = false;
     this.log.info(`Shelly ${device.id} at ${host} is a sleeping device - restored from its last saved state; live values arrive when it next reports.`);

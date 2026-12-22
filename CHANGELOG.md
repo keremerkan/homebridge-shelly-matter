@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The plugin could crash when a Shelly got a new IP address while the plugin was still trying to connect to the old one.
 - A device configured only by its hostname (without a device id) could be re-created in Apple Home at every restart, once it was also discovered on the network.
 - A change made while Homebridge was starting could be missing in Apple Home until the device's next change.
+- Gen 1 devices configured by hostname instead of IP address only showed changes made at the device (such as its wall switch) at the hourly refresh.
 - Power fed back through a relay, plug or PM Mini (a negative reading, such as a balcony solar system) was ignored, so the last positive reading stayed.
 
 ### Changed

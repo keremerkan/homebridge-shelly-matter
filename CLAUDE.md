@@ -199,7 +199,9 @@ device table. devices.json records per-channel `kinds` for the UI.
   drop the rows of devices not re-sighted this session (sleeping battery
   sensors). `host` is the CONFIG host for devices added from a host-only
   entry (`configuredHostById`): a hostname entry must keep resolving after
-  mDNS reports the IP, in the pre-online rebuild and live alike. The UI must NOT run its own short mDNS
+  mDNS reports the IP, in the pre-online rebuild and live alike. A Gen 1 device
+  configured by hostname is recorded the same way but CONNECTED by IP
+  (`connectByIp`): CoIoT reports are matched by source IP. The UI must NOT run its own short mDNS
   scans as primary discovery (scanner's first query races its socket bind and
   re-queries only at 60s; responders rate-limit) — `/devices` from this file is
   primary, `/scan` (with 1s re-query loop) is fallback only.
@@ -429,7 +431,8 @@ device table. devices.json records per-channel `kinds` for the UI.
   `fixtures/cover.mjs` runs covers against a real matter.js endpoint (#30:
   target must equal current at rest);
   `fixtures/regressions.mjs` holds one-off bugs (socket stop crash, hostname-only
-  entries vs mDNS sightings, changes before updates are attached, negative power);
+  entries vs mDNS sightings, changes before updates are attached, negative power,
+  Gen 1 by hostname);
   `fixtures/port-loopback.mjs` runs the protocol layer against a fake Gen 2
   device on a non-default port over real HTTP/WebSocket (Range Extender);
   `fixtures/deferred-rotation.mjs` runs a real platform instance against a
