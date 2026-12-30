@@ -7,7 +7,7 @@ import { isValidNumber, isValidObject } from './shelly/utils/index.js';
 
 /**
  * A thermostat made of a device's virtual components (#32): a script on the
- * Shelly does the heating control and exposes an on/off boolean and the
+ * Shelly does the control and exposes an on/off boolean and the
  * current and target temperature as numbers; the device entry's
  * `virtualThermostat` names which is which. It is a component of its own on
  * the device, so mapping, updates and reachability work as for any other.
@@ -18,13 +18,22 @@ export const VIRTUAL_THERMOSTAT_ID = `virtualthermostat:${VIRTUAL_THERMOSTAT_IND
 const DEFAULT_MIN_C = 5;
 const DEFAULT_MAX_C = 30;
 
+/** Matter Thermostat SystemMode values. */
+export const SYSTEM_MODE_OFF = 0;
+export const SYSTEM_MODE_COOL = 3;
+export const SYSTEM_MODE_HEAT = 4;
+
+/** Home may set both setpoints for one change of the target: the repeat is dropped. */
+const REPEAT_MS = 2000;
+
 type Role = keyof VirtualThermostatConfig;
 /** The property each part feeds, and the virtual component type it must be. */
 const ROLES: Record<Role, { property: string; type: 'boolean' | 'number' }> = {
   power: { property: 'on', type: 'boolean' },
   current: { property: 'current_C', type: 'number' },
   target: { property: 'target_C', type: 'number' },
-  heating: { property: 'heating', type: 'boolean' },
+  running: { property: 'active', type: 'boolean' },
+  cooling: { property: 'cooling', type: 'boolean' },
 };
 const ROLE_NAMES = Object.keys(ROLES) as Role[];
 
@@ -87,12 +96,13 @@ export class VirtualThermostat extends ShellyComponent {
   /** The component key behind each role, as last seen (a failed refresh must not lose it). */
   private readonly keys = new Map<Role, string>();
   private readonly scales = new Map<Role, Scale>();
+  private lastTarget = { value: Number.NaN, at: 0 };
 
   constructor(
     device: ShellyDevice,
     private readonly config: VirtualThermostatConfig,
   ) {
-    super(device, VIRTUAL_THERMOSTAT_ID, 'VirtualThermostat', { on: null, current_C: null, target_C: null, heating: null, min_C: DEFAULT_MIN_C, max_C: DEFAULT_MAX_C });
+    super(device, VIRTUAL_THERMOSTAT_ID, 'VirtualThermostat', { on: null, current_C: null, target_C: null, active: null, cooling: null, mode: null, running: null, min_C: DEFAULT_MIN_C, max_C: DEFAULT_MAX_C });
     this.resolve();
     device.on('virtual_update', (key, status) => {
       if (![...this.keys.values()].includes(key)) this.resolve();
@@ -106,11 +116,20 @@ export class VirtualThermostat extends ShellyComponent {
   }
 
   setTarget(celsius: number): void {
-    this.command('target', 'Number.Set', this.scales.get('target')?.fromCelsius(celsius) ?? celsius);
+    const value = this.scales.get('target')?.fromCelsius(celsius) ?? celsius;
+    if (value === this.lastTarget.value && Date.now() - this.lastTarget.at < REPEAT_MS) return;
+    this.lastTarget = { value, at: Date.now() };
+    this.command('target', 'Number.Set', value);
   }
 
-  setOn(on: boolean): void {
-    this.command('power', 'Boolean.Set', on);
+  /** Returns false when the thermostat has no such mode. */
+  setMode(mode: number): boolean {
+    if (mode !== SYSTEM_MODE_OFF && mode !== SYSTEM_MODE_HEAT && (mode !== SYSTEM_MODE_COOL || this.config.cooling === undefined)) return false;
+    const cooling = mode === SYSTEM_MODE_COOL;
+    // The mode before the power, so it never starts in the wrong one.
+    if (mode !== SYSTEM_MODE_OFF && this.config.cooling !== undefined && this.getValue('cooling') !== cooling) this.command('cooling', 'Boolean.Set', cooling);
+    if (this.getValue('on') !== (mode !== SYSTEM_MODE_OFF)) this.command('power', 'Boolean.Set', mode !== SYSTEM_MODE_OFF);
+    return true;
   }
 
   private command(role: Role, method: string, value: ShellyDataType): void {
@@ -157,10 +176,15 @@ export class VirtualThermostat extends ShellyComponent {
     const { value } = status;
     if (value === undefined || value === null) return;
     for (const [role, roleKey] of this.keys) if (roleKey === key) this.setValue(ROLES[role].property, isValidNumber(value) ? (this.scales.get(role)?.toCelsius(value) ?? value) : value);
-    // Without a component that tells, it heats while it is on and below the target.
-    if (this.config.heating === undefined) {
+    const on = this.getValue('on');
+    const cooling = this.getValue('cooling') === true;
+    if (typeof on === 'boolean') this.setValue('mode', !on ? SYSTEM_MODE_OFF : cooling ? SYSTEM_MODE_COOL : SYSTEM_MODE_HEAT);
+    // Without a component that tells, it runs while it is on and short of the target.
+    let active = this.getValue('active') === true;
+    if (this.config.running === undefined) {
       const [current, target] = [this.getValue('current_C'), this.getValue('target_C')];
-      this.setValue('heating', this.getValue('on') === true && isValidNumber(current) && isValidNumber(target) && current < target);
+      active = on === true && isValidNumber(current) && isValidNumber(target) && (cooling ? current > target : current < target);
     }
+    this.setValue('running', { heat: active && !cooling, cool: active && cooling });
   }
 }

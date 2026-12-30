@@ -112,8 +112,12 @@
                   "title": "Target temperature component",
                   "type": "string"
                 },
-                "heating": {
-                  "title": "Heating component",
+                "running": {
+                  "title": "Running now component",
+                  "type": "string"
+                },
+                "cooling": {
+                  "title": "Cooling mode component",
                   "type": "string"
                 }
               }

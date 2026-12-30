@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Virtual thermostat** ([#32](https://github.com/keremerkan/homebridge-shelly-matter/issues/32)): a heating script on a Gen 2+ Shelly that is controlled through virtual components can be shown as one thermostat in Apple Home, with Off/Heat, the current and the target temperature. Open "Virtual thermostat" under the device in the plugin settings and choose the components. Nothing is exposed unless you set it up.
+- **Virtual thermostat** ([#32](https://github.com/keremerkan/homebridge-shelly-matter/issues/32)): a heating or cooling script on a Gen 2+ Shelly that is controlled through virtual components can be shown as one thermostat in Apple Home, with its mode, the current and the target temperature. Open "Virtual thermostat" under the device in the plugin settings and choose the components. Nothing is exposed unless you set it up.
 
 ## [0.11.3-beta.2] - 2026-12-30
 

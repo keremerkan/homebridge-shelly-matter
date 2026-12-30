@@ -59,7 +59,10 @@ No HAP accessories are published; the plugin runs best in a child bridge with
   added even when its components are missing, so a script being reinstalled
   does not rotate it. Config refs are the component's role, else its key.
   devices.json lists `virtualComponents`, never the thermostat: `view.js` adds
-  its row from the config. Not hardware-confirmed yet.
+  its row from the config. Registered for Heating + Cooling (+ AutoMode, which
+  Homebridge adds) even when it only heats, so gaining cooling never changes
+  the structure; `controlSequenceOfOperation` says what it can do, and
+  matter.js refuses Cool under HeatingOnly. Not hardware-confirmed yet.
 - Component updates are emitted BEFORE the component stores the value: a
   `convert` that reads a sibling property needs `settled: true` (energy,
   `ret_aenergy` is included in `aenergy`) or the new value passed in (#31).

@@ -139,7 +139,8 @@
         ['power', 'on/off', booleans],
         ['current', 'current temperature', numbers],
         ['target', 'target temperature', numbers],
-        ['heating', 'heating now (optional)', booleans],
+        ['running', 'running now (optional)', booleans],
+        ['cooling', 'cooling mode (optional)', booleans],
       ];
       const selects = fields.map(([role, label, components]) => {
         // A chosen component the device does not list (any more) stays selectable, so saving does not drop it.
@@ -148,7 +149,7 @@
         return `<label style="display: block; margin: 0; font-weight: normal;">${label} <select class="custom-select custom-select-sm" style="width: auto; display: inline-block;" data-thermostat="${escapeAttr(row.id)}" data-role="${role}">${options}</select></label>`;
       }).join('');
       const open = Object.values(chosen).some(Boolean) ? 'open' : '';
-      return `<details ${open} style="margin-top: 0.25rem;"><summary title="For a heating script on the Shelly that is controlled through virtual components: shows them as one thermostat in Home. Hide the relay the script switches, so that it is not switched from Home by accident.">Virtual thermostat ${UNTESTED_BADGE}</summary>${selects}</details>`;
+      return `<details ${open} style="margin-top: 0.25rem;"><summary title="For a heating or cooling script on the Shelly that is controlled through virtual components: shows them as one thermostat in Home. It heats, unless a cooling mode component is chosen and on. Hide the relay the script switches, so that it is not switched from Home by accident.">Virtual thermostat ${UNTESTED_BADGE}</summary>${selects}</details>`;
     }
 
     /** Which transport the device reports over, with a hint when its RPC-over-UDP setting and the plugin option disagree. */

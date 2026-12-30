@@ -58,8 +58,10 @@ export interface VirtualThermostatConfig {
   current: string;
   /** Number with the target temperature. */
   target: string;
-  /** Boolean that is true while heating. */
-  heating?: string;
+  /** Boolean that is true while it is heating (or cooling) right now. */
+  running?: string;
+  /** Boolean that is true in cooling mode; without one the thermostat only heats. */
+  cooling?: string;
 }
 
 /** The virtual thermostat's config `channel` number: clear of the device's own channels and add-on probes. */
@@ -168,8 +170,8 @@ export const clampOnRelayEnabled = (entry: ShellyDeviceConfig | undefined): bool
 /** The virtual thermostat, once all its mandatory components are chosen. */
 export function virtualThermostatConfig(entry: ShellyDeviceConfig | undefined): VirtualThermostatConfig | undefined {
   const isRef = (ref: unknown): ref is string => typeof ref === 'string' && ref !== '';
-  const { power, current, target, heating } = entry?.virtualThermostat ?? {};
-  return isRef(power) && isRef(current) && isRef(target) ? { power, current, target, ...(isRef(heating) ? { heating } : {}) } : undefined;
+  const { power, current, target, running, cooling } = entry?.virtualThermostat ?? {};
+  return isRef(power) && isRef(current) && isRef(target) ? { power, current, target, ...(isRef(running) ? { running } : {}), ...(isRef(cooling) ? { cooling } : {}) } : undefined;
 }
 
 /** Vibration exposed as a motion sensor only when the entry opts in. */

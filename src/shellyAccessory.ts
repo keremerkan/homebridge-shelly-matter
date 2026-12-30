@@ -12,7 +12,7 @@ import { shellyFetch } from './shelly/shellyFetch.js';
 import type { ShellyDevice } from './shelly/shellyDevice.js';
 import type { ShellyData, ShellyDataType } from './shelly/shellyTypes.js';
 import { deepEqual, getErrorMessage, isValidNumber, isValidObject } from './shelly/utils/index.js';
-import { VIRTUAL_THERMOSTAT_ID, VirtualThermostat } from './virtualThermostat.js';
+import { SYSTEM_MODE_COOL, SYSTEM_MODE_HEAT, SYSTEM_MODE_OFF, VIRTUAL_THERMOSTAT_ID, VirtualThermostat } from './virtualThermostat.js';
 
 /** A gas detector's part token names the alarm it is shown as ('smokealarm' | 'coalarm'), distinct from a real smoke sensor's 'smoke'. */
 type GasToken = `${GasAlarmMode}alarm`;
@@ -229,9 +229,9 @@ interface PropertyRow {
   momentary?: boolean;
 }
 
-/** Matter Thermostat SystemMode values a heating-only device uses. */
-const SYSTEM_MODE_OFF = 0;
-const SYSTEM_MODE_HEAT = 4;
+/** The virtual thermostat's limits, the same for heating and cooling. */
+const setpointLimits = (bound: 'Min' | 'Max', celsius: number): ClusterState =>
+  Object.fromEntries(['Heat', 'Cool'].flatMap((mode) => [`abs${bound}`, bound.toLowerCase()].map((prefix) => [`${prefix}${mode}SetpointLimit`, Math.round(celsius * 100)])));
 
 const smokeFragment = (v: ShellyDataType): ClusterState | undefined => (typeof v === 'boolean' ? { smokeState: v ? 2 : 0, expressedState: v ? 1 : 0 } : undefined);
 // Gas detectors: Matter has no gas detector type, so the alarm is exposed as
@@ -295,12 +295,12 @@ const PROPERTY_MAP: PropertyRow[] = [
   // BLU TRV (°C; Matter 0.01 °C). It has no off: its frost-protection minimum is shown as Off (see handlersFor).
   { property: 'current_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v, -50, 100) ? { localTemperature: Math.round(v * 100) } : undefined), kinds: ['thermostat'] },
   { property: 'target_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v, TRV_MIN_C, TRV_MAX_C) ? { occupiedHeatingSetpoint: Math.round(v * 100), systemMode: v <= TRV_MIN_C ? SYSTEM_MODE_OFF : SYSTEM_MODE_HEAT } : undefined), tokens: ['thermostat'] },
-  // Virtual thermostat: its own on/off, limits from the target component, and whether it heats.
-  { property: 'min_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v) ? { absMinHeatSetpointLimit: Math.round(v * 100), minHeatSetpointLimit: Math.round(v * 100) } : undefined), tokens: ['virtualthermostat'] },
-  { property: 'max_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v) ? { absMaxHeatSetpointLimit: Math.round(v * 100), maxHeatSetpointLimit: Math.round(v * 100) } : undefined), tokens: ['virtualthermostat'] },
-  { property: 'target_C', cluster: 'thermostat', convert: (v, c) => (isValidNumber(v, Number(c?.getValue('min_C')), Number(c?.getValue('max_C'))) ? { occupiedHeatingSetpoint: Math.round(v * 100) } : undefined), tokens: ['virtualthermostat'] },
-  { property: 'on', cluster: 'thermostat', convert: (v) => (typeof v === 'boolean' ? { systemMode: v ? SYSTEM_MODE_HEAT : SYSTEM_MODE_OFF } : undefined), tokens: ['virtualthermostat'] },
-  { property: 'heating', cluster: 'thermostat', convert: (v) => (typeof v === 'boolean' ? { thermostatRunningState: { heat: v } } : undefined), tokens: ['virtualthermostat'] },
+  // Virtual thermostat: one target for heating and cooling, limits from its component, mode, and whether it runs.
+  { property: 'min_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v) ? setpointLimits('Min', v) : undefined), tokens: ['virtualthermostat'] },
+  { property: 'max_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v) ? setpointLimits('Max', v) : undefined), tokens: ['virtualthermostat'] },
+  { property: 'target_C', cluster: 'thermostat', convert: (v, c) => (isValidNumber(v, Number(c?.getValue('min_C')), Number(c?.getValue('max_C'))) ? { occupiedHeatingSetpoint: Math.round(v * 100), occupiedCoolingSetpoint: Math.round(v * 100) } : undefined), tokens: ['virtualthermostat'] },
+  { property: 'mode', cluster: 'thermostat', convert: (v) => (typeof v === 'number' ? { systemMode: v } : undefined), tokens: ['virtualthermostat'] },
+  { property: 'running', cluster: 'thermostat', convert: (v) => (isValidObject(v) ? { thermostatRunningState: v } : undefined), tokens: ['virtualthermostat'] },
   // Smoke sensors: Gen 2+ report smoke:N.alarm, Gen 1 a bare smoke flag. Matter AlarmState Critical (2) while alarming.
   { property: 'alarm', cluster: 'smokeCoAlarm', convert: smokeFragment, kinds: ['smoke'] },
   { property: 'smoke', cluster: 'smokeCoAlarm', convert: smokeFragment, kinds: ['smoke'] },
@@ -566,7 +566,17 @@ const PART_SHAPES: Record<PartToken, PartShape> = {
   motion: { kind: 'motion', deviceType: 'MotionSensor', clusters: { occupancySensing: { occupancy: { occupied: false } } } },
   thermostat: { kind: 'thermostat', deviceType: 'Thermostat', clusters: { thermostat: thermostatAtRest(TRV_MIN_C, TRV_MAX_C) } },
   // Made of virtual components (#32), see virtualThermostat.ts.
-  virtualthermostat: { kind: 'thermostat', deviceType: 'Thermostat', clusters: { thermostat: { ...thermostatAtRest(5, 30), systemMode: SYSTEM_MODE_OFF, thermostatRunningState: { heat: false } } } },
+  // Always registered for heating AND cooling (Homebridge then adds AutoMode), so
+  // that a script can gain cooling without its thermostat being re-created; what
+  // it can really do is controlSequenceOfOperation, see composeAccessories. One
+  // target serves both setpoints, hence no dead band.
+  virtualthermostat: {
+    kind: 'thermostat',
+    deviceType: 'Thermostat',
+    clusters: {
+      thermostat: { ...thermostatAtRest(5, 30), ...setpointLimits('Min', 5), ...setpointLimits('Max', 30), occupiedCoolingSetpoint: 2000, minSetpointDeadBand: 0, systemMode: SYSTEM_MODE_OFF, thermostatRunningState: { heat: false, cool: false } },
+    },
+  },
   smoke: { kind: 'smoke', deviceType: 'SmokeSensor', clusters: { smokeCoAlarm: smokeCoAtRest('smokeState') } },
   smokealarm: { kind: 'gas', deviceType: 'SmokeSensor', clusters: { smokeCoAlarm: smokeCoAtRest('smokeState') } },
   coalarm: { kind: 'gas', deviceType: 'SmokeSensor', clusters: { smokeCoAlarm: smokeCoAtRest('coState') } },
@@ -639,19 +649,29 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
   if (token === 'virtualthermostat') {
     // Like the TRV below: these run on every change and after the write was
     // accepted, so only a value the device does not have yet is sent.
-    const send = (property: 'on' | 'target_C', wanted: boolean | number) => {
+    const thermostat = () => {
       const component = lookup('set the virtual thermostat of');
-      if (!(component instanceof VirtualThermostat)) return;
-      const current = component.getValue(property);
-      if (typeof wanted === 'number' && isValidNumber(current) ? Math.abs(current - wanted) < 0.05 : current === wanted) return;
-      if (typeof wanted === 'number') component.setTarget(wanted);
-      else component.setOn(wanted);
+      return component instanceof VirtualThermostat ? component : undefined;
+    };
+    const setTarget = (celsius: number) => {
+      const component = thermostat();
+      const current = component?.getValue('target_C');
+      if (!component || (isValidNumber(current) && Math.abs(current - celsius) < 0.05)) return;
+      component.setTarget(celsius);
       platform.commandSent(deviceId);
     };
     return {
       thermostat: {
-        occupiedHeatingSetpointChange: ((request: { occupiedHeatingSetpoint: number }) => send('target_C', request.occupiedHeatingSetpoint / 100)) as never,
-        systemModeChange: ((request: { systemMode: number }) => send('on', request.systemMode !== SYSTEM_MODE_OFF)) as never,
+        occupiedHeatingSetpointChange: ((request: { occupiedHeatingSetpoint: number }) => setTarget(request.occupiedHeatingSetpoint / 100)) as never,
+        occupiedCoolingSetpointChange: ((request: { occupiedCoolingSetpoint: number }) => setTarget(request.occupiedCoolingSetpoint / 100)) as never,
+        systemModeChange: (({ systemMode }: { systemMode: number }) => {
+          const component = thermostat();
+          const current = component?.getValue('mode');
+          if (!component || systemMode === current) return;
+          if (component.setMode(systemMode)) platform.commandSent(deviceId);
+          // A mode it does not have (Auto; Cool without a cooling component): back to the real one, once the write is through.
+          else if (typeof current === 'number') setImmediate(() => void platform.matter.updateAccessoryState(uuid, 'thermostat', { systemMode: current }, partId));
+        }) as never,
       },
     };
   }
@@ -945,10 +965,18 @@ function composeAccessories(
   if (virtual) {
     const others = composeAccessories(platform, deviceId, host, fallbackName, generation, all.filter((component) => component !== virtual), actuatorIndexes, template, battery);
     const own = channelConfig(entry, virtual.index);
-    if (virtualThermostatConfig(entry) === undefined || channelHidden(own)) return others;
+    const config = virtualThermostatConfig(entry);
+    if (config === undefined || channelHidden(own)) return others;
     const deviceName = entry?.name ?? fallbackName;
     const base = { deviceId, deviceName, generation, ...(actuatorIndexes.length > 0 ? { actuatorIndexes } : {}) };
-    return [...others, composeOne(platform, base, [{ ...virtual, token: 'virtualthermostat' }], `${deviceId}|virtualthermostat${generationSuffix(generation)}`, own?.name ?? `${deviceName} Thermostat`, template)];
+    // Fixed at registration and taken from the config here, so it is right for a
+    // cache rebuild too: CoolingAndHeating, or HeatingOnly (Matter then refuses Cool).
+    const clustersFor = (token: PartToken) => {
+      const { thermostat, ...rest } = virtual.clustersFor(token);
+      const heatingOnly = config.cooling === undefined;
+      return { ...rest, thermostat: { ...thermostat, controlSequenceOfOperation: heatingOnly ? 2 : 4, ...(heatingOnly && thermostat.systemMode === SYSTEM_MODE_COOL ? { systemMode: SYSTEM_MODE_HEAT } : {}) } };
+    };
+    return [...others, composeOne(platform, base, [{ ...virtual, token: 'virtualthermostat', clustersFor }], `${deviceId}|virtualthermostat${generationSuffix(generation)}`, own?.name ?? `${deviceName} Thermostat`, template)];
   }
   const configOf = ({ kind, index }: Composable) => (kind === 'meter' ? meterConfig(entry, index, actuatorIndexes) : channelConfig(entry, index));
   const metering = powerMeteringEnabled(entry);

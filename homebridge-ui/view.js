@@ -40,8 +40,8 @@ function virtualThermostatOptions(device, entry) {
   const of = (type) => components.filter((component) => component.type === type).map(({ ref, name }) => ({ ref, name: String(name ?? ref) }));
   const [booleans, numbers] = [of('boolean'), of('number')];
   if ((booleans.length === 0 || numbers.length < 2) && !entry?.virtualThermostat) return {};
-  const { power = '', current = '', target = '', heating = '' } = entry?.virtualThermostat ?? {};
-  return { virtualThermostat: { chosen: { power, current, target, heating }, booleans, numbers } };
+  const { power = '', current = '', target = '', running = '', cooling = '' } = entry?.virtualThermostat ?? {};
+  return { virtualThermostat: { chosen: { power, current, target, running, cooling }, booleans, numbers } };
 }
 
 export function deviceView({ config, devices } = {}) {
