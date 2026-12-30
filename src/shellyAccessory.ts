@@ -229,6 +229,22 @@ const gasLevel = (v: ShellyDataType): number => (v === 'heavy' ? 2 : v === 'mild
 const gasAlarmFragment = (mode: GasAlarmMode) => (v: ShellyDataType): ClusterState | undefined =>
   (typeof v === 'string' ? { [mode === 'co' ? 'coState' : 'smokeState']: gasLevel(v), expressedState: v === 'test' ? 4 : gasLevel(v) ? (mode === 'co' ? 2 : 1) : 0, testInProgress: v === 'test' } : undefined);
 
+/**
+ * On Gen 1 EM/3EM the sign of `pf` tells an inductive load from a capacitive
+ * one, not the energy direction, and `pf` only refreshes about hourly (it is
+ * not in the CoIoT reports): the sign sent follows the live power instead
+ * (#31). `value` is the new value of `property`: updates are emitted before
+ * the component stores them.
+ */
+const gen1PowerFactor = (meter: ShellyComponent | undefined, property: 'pf' | 'power', value: ShellyDataType): ClusterState | undefined => {
+  if (!meter?.hasProperty('pf')) return undefined;
+  const pf = property === 'pf' ? value : meter.getValue('pf');
+  const power = property === 'power' ? value : meter.getValue('power');
+  if (!isValidNumber(pf, -1, 1)) return undefined;
+  const magnitude = Math.round(Math.abs(pf) * 10000);
+  return { powerFactor: isValidNumber(power) && power < 0 ? -magnitude : magnitude };
+};
+
 const PROPERTY_MAP: PropertyRow[] = [
   { property: 'state', cluster: 'onOff', convert: (v) => (typeof v === 'boolean' ? { onOff: v } : undefined), kinds: ['switch', 'dimmer', 'color'] },
   { property: 'brightness', cluster: 'levelControl', convert: (v) => (isValidNumber(v, 0, 100) ? { currentLevel: levelFromBrightness(v) } : undefined), kinds: ['dimmer', 'color'] },
@@ -277,14 +293,14 @@ const PROPERTY_MAP: PropertyRow[] = [
   { property: 'act_power', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v) ? { activePower: milli(v) } : undefined), kinds: ['meter'], metered: true },
   { property: 'aprt_power', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, 0) ? { apparentPower: milli(v) } : undefined), kinds: ['meter'], metered: true },
   { property: 'freq', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, 0) ? { frequency: milli(v) } : undefined), kinds: ['meter'], metered: true },
-  { property: 'pf', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, -1, 1) ? { powerFactor: Math.round(v * 10000) } : undefined), kinds: ['meter'], metered: true },
+  { property: 'pf', cluster: 'electricalPowerMeasurement', convert: (v, c) => (c?.id.startsWith('emeter:') ? gen1PowerFactor(c, 'pf', v) : isValidNumber(v, -1, 1) ? { powerFactor: Math.round(v * 10000) } : undefined), kinds: ['meter'], metered: true },
   { property: 'total_act_energy', cluster: 'electricalEnergyMeasurement', convert: (v) => (isValidNumber(v, 0) ? { cumulativeEnergyImported: { energy: milli(v) } } : undefined), kinds: ['meter'], metered: true, throttled: true },
   { property: 'total_act_ret_energy', cluster: 'electricalEnergyMeasurement', convert: (v) => (isValidNumber(v, 0) ? { cumulativeEnergyExported: { energy: milli(v) } } : undefined), kinds: ['meter'], metered: true, throttled: true },
   // Gen 1 meters: relay/dimmer/plug `meters` (meter:N) report energy in
   // WATT-MINUTES, EM/3EM `emeters` (emeter:N) in Wh - both under `total`.
   // (Gen 1 relay/dimmer totals also reset when the device reboots - device
   // behavior, not ours.)
-  { property: 'power', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v) ? { activePower: milli(v) } : undefined), kinds: ['meter'], metered: true },
+  { property: 'power', cluster: 'electricalPowerMeasurement', convert: (v, c) => (isValidNumber(v) ? { activePower: milli(v), ...gen1PowerFactor(c, 'power', v) } : undefined), kinds: ['meter'], metered: true },
   { property: 'total', cluster: 'electricalEnergyMeasurement', convert: (v, c) => (isValidNumber(v, 0) ? { cumulativeEnergyImported: { energy: c?.id.startsWith('emeter:') ? milli(v) : Math.round((v * 1000) / 60) } } : undefined), kinds: ['meter'], metered: true, throttled: true },
   { property: 'total_returned', cluster: 'electricalEnergyMeasurement', convert: (v) => (isValidNumber(v, 0) ? { cumulativeEnergyExported: { energy: milli(v) } } : undefined), kinds: ['meter'], metered: true, throttled: true },
 ];

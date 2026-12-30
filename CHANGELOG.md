@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.3-beta.1] - 2026-12-30
+
+### Fixed
+
+- Gen 1 EM and 3EM: normal consumption could be marked as power sent to the grid ([#31](https://github.com/keremerkan/homebridge-shelly-matter/issues/31)). These meters report a negative power factor for capacitive loads (such as an induction stove), whatever the direction. The power factor now follows the direction of the measured power, so power really sent to the grid is still reported as such.
+
 ## [0.11.2] - 2026-12-22
 
 ### Fixed
