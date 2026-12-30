@@ -138,7 +138,8 @@ function setLightColor(component: ShellyComponent, color: Rgb, colorTempWhite?: 
 }
 
 /**
- * The device's color as Matter hue/saturation and x/y (colorMode 0 = hue/saturation).
+ * The device's color as Matter hue/saturation and x/y (colorMode 0 = hue/saturation;
+ * enhancedColorMode goes with it, matter.js decides on it whether a command switches the mode).
  * `changed` is the property that just updated with `value` (the vendored `setValue`
  * emits before it stores); the other channel is read from the component.
  */
@@ -154,12 +155,14 @@ function colorFragment(component: ShellyComponent | undefined, changed: 'rgb' | 
   const white = isValidNumber(whiteValue, 0, 255) ? whiteValue : 0;
   // A restart forgets the color-temperature write: a full white plus a matching tint is that white, not a color.
   const mireds = component?.name === 'Rgbw' ? miredsFromRgbw(rgbValue as Rgb, white) : undefined;
-  if (mireds !== undefined) return { colorMode: 2, colorTemperatureMireds: mireds };
+  if (mireds !== undefined) return { colorMode: 2, enhancedColorMode: 2, colorTemperatureMireds: mireds };
   const rgb = rgbwToRgb(rgbValue as Rgb, white);
-  const { hue, saturation } = rgbToHueSat(rgb);
+  const { hue: shown, saturation } = rgbToHueSat(rgb);
+  // White has no hue: the last one stays, or a following saturation-only command would start from red.
+  const hue = saturation === 0 ? ((component && knownHueSat.get(component)?.hue) ?? shown) : shown;
   if (component) knownHueSat.set(component, { hue, saturation });
   const { x, y } = rgbToXy(rgb);
-  return { colorMode: 0, currentHue: hue, currentSaturation: saturation, currentX: x, currentY: y };
+  return { colorMode: 0, enhancedColorMode: 0, currentHue: hue, currentSaturation: saturation, currentX: x, currentY: y };
 }
 const brightnessFromLevel = (level: number): number => Math.max(1, Math.min(100, Math.round((level / 254) * 100)));
 
