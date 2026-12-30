@@ -49,11 +49,21 @@ const virtualComponentsOf = (device: ShellyDevice): DynamicComponent[] => {
 };
 const roleOf = ({ attrs }: DynamicComponent): string | undefined => (typeof attrs?.role === 'string' && attrs.role !== '' ? attrs.role : undefined);
 
-/** Whether a component shows its value in °F (not supported: it is not exposed). */
-const isFahrenheit = ({ config }: DynamicComponent): boolean => {
-  const unit = ((config?.meta as ShellyData | undefined)?.ui as ShellyData | undefined)?.unit;
-  return typeof unit === 'string' && /F$/i.test(unit.trim());
-};
+/** A number's scale: Matter is always °C, the component is in the unit it is labelled with (°C without one). */
+interface Scale {
+  toCelsius: (value: number) => number;
+  /** Back to the component's unit, rounded to its step. */
+  fromCelsius: (celsius: number) => number;
+}
+function scaleOf({ config }: DynamicComponent): Scale {
+  const { unit, step } = ((config?.meta as ShellyData | undefined)?.ui as ShellyData | undefined) ?? {};
+  const fahrenheit = typeof unit === 'string' && /F$/i.test(unit.trim());
+  const resolution = isValidNumber(step, 0.01) ? step : fahrenheit ? 1 : 0.1;
+  return {
+    toCelsius: (value) => (fahrenheit ? ((value - 32) * 5) / 9 : value),
+    fromCelsius: (celsius) => Number((Math.round((fahrenheit ? (celsius * 9) / 5 + 32 : celsius) / resolution) * resolution).toFixed(2)),
+  };
+}
 
 /**
  * The device's booleans and numbers. A script-managed component is referred to
@@ -76,6 +86,7 @@ export function listVirtualComponents(device: ShellyDevice): VirtualComponentInf
 export class VirtualThermostat extends ShellyComponent {
   /** The component key behind each role, as last seen (a failed refresh must not lose it). */
   private readonly keys = new Map<Role, string>();
+  private readonly scales = new Map<Role, Scale>();
 
   constructor(
     device: ShellyDevice,
@@ -89,15 +100,13 @@ export class VirtualThermostat extends ShellyComponent {
     });
   }
 
-  /** The configured components that cannot be used: missing, of the wrong type, or in °F. */
+  /** The configured components the device does not have (or that are of the wrong type). */
   problems(): string[] {
-    return ROLE_NAMES.filter((role) => this.config[role] !== undefined && !this.keys.has(role)).map(
-      (role) => `${role} component "${this.config[role]}" ${this.componentOf(role) ? 'is in °F, only °C is supported' : 'not found'}`,
-    );
+    return ROLE_NAMES.filter((role) => this.config[role] !== undefined && !this.keys.has(role)).map((role) => `${role} component "${this.config[role]}" not found`);
   }
 
   setTarget(celsius: number): void {
-    this.command('target', 'Number.Set', Math.round(celsius * 10) / 10);
+    this.command('target', 'Number.Set', this.scales.get('target')?.fromCelsius(celsius) ?? celsius);
   }
 
   setOn(on: boolean): void {
@@ -125,14 +134,18 @@ export class VirtualThermostat extends ShellyComponent {
     for (const role of ROLE_NAMES) {
       const component = this.componentOf(role);
       // A known one keeps its live value: the status here is from the last full read.
-      if (!component || component.key === this.keys.get(role) || isFahrenheit(component)) continue;
+      if (!component || component.key === this.keys.get(role)) continue;
       this.keys.set(role, component.key);
+      const scale = scaleOf(component);
+      if (ROLES[role].type === 'number') this.scales.set(role, scale);
       if (role === 'target') {
         const { min, max } = component.config ?? {};
-        const usable = isValidNumber(min, 0, 100) && isValidNumber(max, 0, 100) && min < max && isValidNumber(component.status?.value, min, max);
-        if (usable) {
-          this.setValue('min_C', min);
-          this.setValue('max_C', max);
+        if (isValidNumber(min) && isValidNumber(max) && min < max && isValidNumber(component.status?.value, min, max)) {
+          const [min_C, max_C] = [scale.toCelsius(min), scale.toCelsius(max)];
+          if (min_C >= 0 && max_C <= 100) {
+            this.setValue('min_C', min_C);
+            this.setValue('max_C', max_C);
+          }
         }
       }
       if (isValidObject(component.status)) this.report(component.key, component.status);
@@ -143,7 +156,7 @@ export class VirtualThermostat extends ShellyComponent {
   private report(key: string, status: ShellyData): void {
     const { value } = status;
     if (value === undefined || value === null) return;
-    for (const [role, roleKey] of this.keys) if (roleKey === key) this.setValue(ROLES[role].property, value);
+    for (const [role, roleKey] of this.keys) if (roleKey === key) this.setValue(ROLES[role].property, isValidNumber(value) ? (this.scales.get(role)?.toCelsius(value) ?? value) : value);
     // Without a component that tells, it heats while it is on and below the target.
     if (this.config.heating === undefined) {
       const [current, target] = [this.getValue('current_C'), this.getValue('target_C')];
