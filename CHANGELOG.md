@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.3-beta.2] - 2026-12-30
+
+### Fixed
+
+- Energy sent back through a metered relay, plug or PM Mini (such as a balcony solar system) was also counted as consumed. Shelly includes returned energy in its total counter, so the plugin now subtracts it. If a channel has ever sent energy back, its consumed total drops once after this update; channels that never did are unchanged.
+
 ## [0.11.3-beta.1] - 2026-12-30
 
 ### Fixed

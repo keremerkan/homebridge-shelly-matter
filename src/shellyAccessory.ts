@@ -167,28 +167,38 @@ const brightnessFromLevel = (level: number): number => Math.max(1, Math.min(100,
 const EPOCH_S_MINIMUM = 946_684_800;
 
 /**
- * Cumulative + periodic energy fragment for one direction. Shelly's `aenergy`
- * carries the lifetime total (Wh) and `by_minute` (mWh per minute, [0] = most
- * recent) with `minute_ts` marking that minute - per-minute periodic energy is
- * exactly what Apple Home's per-device energy attribution wants, and the
- * PeriodicEnergy feature is enabled by these attributes being present at
+ * Cumulative + periodic energy of a Gen 2+ switch/cover/light/pm1, both
+ * directions. `total` is the lifetime energy (Wh) and `by_minute` (mWh per
+ * minute, [0] = most recent) goes with `minute_ts` - per-minute periodic
+ * energy is exactly what Apple Home's per-device energy attribution wants, and
+ * the PeriodicEnergy feature is enabled by these attributes being present at
  * registration.
+ *
+ * Shelly adds returned energy to `aenergy` as well as to `ret_aenergy`, so the
+ * imported energy is the difference of the two.
  */
-const energyFragment = (direction: 'Imported' | 'Exported') => (v: ShellyDataType): ClusterState | undefined => {
-  if (!isValidObject(v) || !isValidNumber((v as ShellyData).total, 0)) return undefined;
-  const data = v as ShellyData;
-  const fragment: ClusterState = { [`cumulativeEnergy${direction}`]: { energy: milli(data.total as number) } };
-  const byMinute = (data.by_minute as unknown[] | undefined)?.[0];
-  const minuteTs = data.minute_ts;
-  if (isValidNumber(byMinute, 0) && isValidNumber(minuteTs, EPOCH_S_MINIMUM)) {
+const energyFragment = (component?: ShellyComponent): ClusterState | undefined => {
+  const counter = (property: string) => {
+    const value = component?.hasProperty(property) ? component.getValue(property) : undefined;
+    if (!isValidObject(value) || !isValidNumber((value as ShellyData).total, 0)) return undefined;
+    const { total, by_minute, minute_ts } = value as ShellyData;
+    const energy = (by_minute as unknown[] | undefined)?.[0];
+    return { total: total as number, minute: isValidNumber(energy, 0) && isValidNumber(minute_ts, EPOCH_S_MINIMUM) ? { energy, start: minute_ts } : undefined };
+  };
+  const all = counter('aenergy');
+  const returned = counter('ret_aenergy');
+  const fragment: ClusterState = {};
+  const add = (direction: 'Imported' | 'Exported', total: number, minute?: { energy: number; start: number }) => {
+    fragment[`cumulativeEnergy${direction}`] = { energy: Math.max(0, milli(total)) };
     // by_minute is already in mWh - Matter's energy unit.
-    fragment[`periodicEnergy${direction}`] = {
-      energy: Math.round(byMinute as number),
-      startTimestamp: minuteTs as number,
-      endTimestamp: (minuteTs as number) + 60,
-    };
+    if (minute) fragment[`periodicEnergy${direction}`] = { energy: Math.max(0, Math.round(minute.energy)), startTimestamp: minute.start, endTimestamp: minute.start + 60 };
+  };
+  if (all) {
+    const returnedInMinute = returned?.minute && returned.minute.start === all.minute?.start ? returned.minute.energy : 0;
+    add('Imported', all.total - (returned?.total ?? 0), all.minute && { ...all.minute, energy: all.minute.energy - returnedInMinute });
   }
-  return fragment;
+  if (returned) add('Exported', returned.total, returned.minute);
+  return all || returned ? fragment : undefined;
 };
 
 /**
@@ -212,6 +222,8 @@ interface PropertyRow {
   /** Only forwarded when the device's power metering is enabled. */
   metered?: boolean;
   throttled?: boolean;
+  /** Converted once the whole report is stored, because `convert` reads sibling properties (updates are emitted before the component stores them). */
+  settled?: boolean;
   /** A pulse, not a state: never part of a snapshot, and cleared back to the part's rest state MOMENTARY_HOLD_MS after it fires (the sensor sleeps right after reporting it, so no "0" follows). */
   momentary?: boolean;
 }
@@ -257,8 +269,8 @@ const PROPERTY_MAP: PropertyRow[] = [
   { property: 'apower', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v) ? { activePower: milli(v) } : undefined), metered: true },
   { property: 'voltage', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, 0) ? { voltage: milli(v) } : undefined), metered: true },
   { property: 'current', cluster: 'electricalPowerMeasurement', convert: (v) => (isValidNumber(v, 0) ? { activeCurrent: milli(v) } : undefined), metered: true },
-  { property: 'aenergy', cluster: 'electricalEnergyMeasurement', convert: energyFragment('Imported'), metered: true, throttled: true },
-  { property: 'ret_aenergy', cluster: 'electricalEnergyMeasurement', convert: energyFragment('Exported'), metered: true, throttled: true },
+  { property: 'aenergy', cluster: 'electricalEnergyMeasurement', convert: (_v, c) => energyFragment(c), metered: true, throttled: true, settled: true },
+  { property: 'ret_aenergy', cluster: 'electricalEnergyMeasurement', convert: (_v, c) => energyFragment(c), metered: true, throttled: true, settled: true },
   // Sensor kinds. Matter measures temperature and humidity in 0.01 units;
   // BooleanState's stateValue is TRUE when a leak is detected.
   { property: 'tC', cluster: 'temperatureMeasurement', convert: (v) => (isValidNumber(v, -273, 350) ? { measuredValue: Math.round(v * 100) } : undefined), kinds: ['temperature'] },
@@ -1347,6 +1359,15 @@ export function attachComponentUpdates(platform: ShellyMatterPlatform, device: S
         // updates cost nothing; stamp only after a successful conversion.
         const throttleKey = entry.throttled ? `${source.id}:${property}` : undefined;
         if (throttleKey !== undefined && Date.now() - (lastEnergyPush.get(throttleKey) ?? 0) < ENERGY_PUSH_MIN_INTERVAL_MS) return;
+        if (entry.settled) {
+          queueMicrotask(() => {
+            const fragment = entry.convert(source.getValue(property), source);
+            if (fragment === undefined) return;
+            if (throttleKey !== undefined) lastEnergyPush.set(throttleKey, Date.now());
+            queue(partId, entry.cluster, fragment);
+          });
+          return;
+        }
         const fragment = entry.convert(value, source);
         if (fragment === undefined) return;
         if (throttleKey !== undefined) lastEnergyPush.set(throttleKey, Date.now());
