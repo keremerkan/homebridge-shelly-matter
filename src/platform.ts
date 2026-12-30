@@ -97,6 +97,12 @@ function addressOf(device: { host: string; port: number }): string {
   return device.port === 80 ? device.host : `${device.host}:${device.port}`;
 }
 
+/** The configured network interface: a name, or one of its addresses. */
+function interfaceNameOf(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value === '') return undefined;
+  return Object.entries(networkInterfaces()).find(([, entries]) => entries?.some(({ address }) => address === value))?.[0] ?? value;
+}
+
 /** The first external IPv4 address of the given interface, or of the first interface that has one. */
 function localIpv4(interfaceName?: string): string | undefined {
   const all = networkInterfaces();
@@ -536,7 +542,7 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       // The protocol layer recognizes a device as UDP-configured by comparing
       // its destination with THIS host's IPv4 (it is only set by mDNS
       // discovery upstream, which may be off here).
-      const ipv4 = localIpv4(this.config.interfaceName as string | undefined);
+      const ipv4 = localIpv4(interfaceNameOf(this.config.interfaceName));
       if (ipv4 === undefined) {
         this.log.warn('RPC over UDP enabled, but no external IPv4 address was found on this host - devices cannot be matched to it; leaving UDP off.');
       } else {
@@ -551,7 +557,9 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
     }
 
     if (this.config.mdnsDiscover !== false) {
-      this.shelly.mdnsScanner.start(0, 10 * 60 * 1000, this.config.interfaceName as string | undefined, 'udp4', this.config.debug === true);
+      const interfaceName = interfaceNameOf(this.config.interfaceName);
+      if (interfaceName && !networkInterfaces()[interfaceName]) this.log.warn(`Network interface "${interfaceName}" not found - devices are not discovered. Available: ${Object.keys(networkInterfaces()).join(', ')}.`);
+      this.shelly.mdnsScanner.start(0, 10 * 60 * 1000, interfaceName, 'udp4', this.config.debug === true);
     }
   }
 

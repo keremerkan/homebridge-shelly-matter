@@ -3,7 +3,7 @@
  * @description This file contains the class Dgram.
  * @author Luca Liguori
  * @created 2025-03-22
- * @version 1.0.4
+ * @version 1.1.1
  * @license Apache-2.0
  *
  * Copyright 2025, 2026, 2027 Luca Liguori.
@@ -24,9 +24,9 @@
 /* oxlint-disable no-param-reassign */
 
 // Node.js imports
-import dgram from 'node:dgram';
+import dgram, { type SocketType } from 'node:dgram';
 import EventEmitter from 'node:events';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, BlockList } from 'node:net';
 import os from 'node:os';
 
 // @matterbridge
@@ -50,32 +50,43 @@ export interface DgramEvents {
 
 /**
  * This class implements a dgram socket.
+ * Socket lifecycle messages are logged at debug level; per-packet traffic messages only in verbose mode.
  */
 export class Dgram extends EventEmitter<DgramEvents> {
-  // Local change: upstream reads these from matterbridge's CLI flags; inside Homebridge they are plain defaults.
-  verbose = false;
+  /** Whether per-packet traffic messages are logged. Enabled by the `-v` or `--verbose` command line parameter. */
+  verbose = false; // local change: no CLI flags inside Homebridge (also debug, silent)
+  /** Whether the logger runs at debug level. Enabled by the `-d`, `--debug`, `-v` or `--verbose` command line parameter. */
   debug = false;
+  /** Whether the logger runs at notice level. Enabled by the `-s` or `--silent` command line parameter. Ignored when debug is enabled. */
   silent = false;
+  /** The logger of this socket, named after the socket. */
   log: AnsiLogger;
+  /** The underlying Node.js dgram socket. */
   socket: dgram.Socket;
+  /** Whether the socket is bound. Set on 'listening' and cleared on 'close'. */
   bound = false;
-  socketType: 'udp4' | 'udp6';
+  /** The type of the socket: 'udp4' or 'udp6'. */
+  socketType: SocketType;
+  /** The name of the network interface to use. Undefined means any interface. */
   interfaceName?: string;
+  /** The address of the network interface to use. Undefined means any address. */
   interfaceAddress?: string;
+  /** The netmask of the interface address. Set by subclasses that need it (e.g. Unicast). */
   interfaceNetmask?: string;
+  /** The pattern of the interface names (VPN, virtual, container and Apple-internal interfaces) skipped when no interface name is given. */
   excludedInterfaceNamePattern =
-    /(tailscale|wireguard|wintun|openvpn|\bwg\d*\b|\btun\d*\b|\btap\d*\b|\butun\d*\b|zerotier|hamachi|hyper-?v|v\s*ethernet|wsl|default switch|vmware|vmnet|vbox|virtualbox|virbr|docker|podman|\bveth\b|\bbr-\b|cni|kube|flannel|calico|teredo|isatap)/i;
+    /(tailscale|wireguard|wintun|openvpn|\bwg\d*\b|\btun\d*\b|\btap\d*\b|\butun\d*\b|zerotier|hamachi|hyper-?v|v\s*ethernet|wsl|default switch|vmware|vmnet|vbox|virtualbox|virbr|docker|podman|\bveth\b|\bbr-\b|cni|kube|flannel|calico|teredo|isatap|\bawdl\d*\b|\bllw\d*\b|\banpi\d*\b|\bbridge1\d\d\b)/i;
 
   /**
    * Creates an instance of Dgram.
    *
    * @param {string} name - The name of the socket.
-   * @param {'udp4' | 'udp6'} socketType - The type of the socket (IPv4 or IPv6).
+   * @param {SocketType} socketType - The type of the socket (IPv4 or IPv6).
    * @param {boolean | undefined} reuseAddr - Whether to allow address reuse. Defaults to true.
    * @param {string} [interfaceName] - The name of the network interface to bind to.
    * @param {string} [interfaceAddress] - The address of the network interface to bind to.
    */
-  constructor(name: string, socketType: 'udp4' | 'udp6', reuseAddr: boolean | undefined = true, interfaceName?: string, interfaceAddress?: string) {
+  constructor(name: string, socketType: SocketType, reuseAddr: boolean | undefined = true, interfaceName?: string, interfaceAddress?: string) {
     super();
     this.log = new AnsiLogger({
       logName: name,
@@ -92,7 +103,7 @@ export class Dgram extends EventEmitter<DgramEvents> {
 
     this.socket.on('error', (error) => {
       this.log.debug(`Socket error: ${getErrorMessage(error)}`);
-      this.emit('error', error);
+      if (this.listenerCount('error') > 0) this.emit('error', error);
       this.onError(error);
     });
 
@@ -104,13 +115,13 @@ export class Dgram extends EventEmitter<DgramEvents> {
     });
 
     this.socket.on('connect', () => {
-      this.log.info('Socket connected');
+      this.log.debug('Socket connected');
       this.emit('connect');
       this.onConnect();
     });
 
     this.socket.on('message', (msg, rinfo) => {
-      this.log.debug(`Socket received a message from ${BLUE}${rinfo.family}${db} ${BLUE}${rinfo.address}${db}:${BLUE}${rinfo.port}${db}`);
+      if (this.verbose) this.log.debug(`Socket received ${BLUE}${msg.length}${db} bytes from ${BLUE}${rinfo.family}${db} ${BLUE}${rinfo.address}${db}:${BLUE}${rinfo.port}${db}`);
       this.emit('message', msg, rinfo);
       this.onMessage(msg, rinfo);
     });
@@ -130,15 +141,18 @@ export class Dgram extends EventEmitter<DgramEvents> {
    * @param {Buffer} msg - The message buffer to send.
    * @param {string} serverAddress - The IPv4 address of the destination server.
    * @param {number} serverPort - The port of the destination server.
+   * @param {(error: Error | null) => void} [callback] - Optional callback invoked with the send result, before the 'sent' event. A send error is passed to the callback instead of the 'error' event.
    */
-  send(msg: Buffer, serverAddress: string, serverPort: number): void {
+  send(msg: Buffer, serverAddress: string, serverPort: number, callback?: (error: Error | null) => void): void {
     this.socket.send(msg, 0, msg.length, serverPort, serverAddress, (error: Error | null) => {
+      callback?.(error);
       if (error) {
         this.log.error(`Socket failed to send a message: ${getErrorMessage(error)}`);
-        this.emit('error', error);
+        // With a callback the caller handles the error; without one, emit only if a listener is attached.
+        if (!callback && this.listenerCount('error') > 0) this.emit('error', error);
         this.onError(error);
       } else {
-        this.log.debug(`Socket sent a message to ${BLUE}${serverAddress}${db}:${BLUE}${serverPort}${db}`);
+        if (this.verbose) this.log.debug(`Socket sent ${BLUE}${msg.length}${db} bytes to ${BLUE}${serverAddress}${db}:${BLUE}${serverPort}${db}`);
         this.emit('sent', msg, serverAddress, serverPort);
         this.onSent(msg, serverAddress, serverPort);
       }
@@ -156,12 +170,12 @@ export class Dgram extends EventEmitter<DgramEvents> {
 
   /** Handles socket close. */
   onClose(): void {
-    this.log.info(`Socket closed`);
+    this.log.debug(`Socket closed`);
   }
 
   /** Handles socket connect. */
   onConnect(): void {
-    this.log.info(`Socket connected`);
+    this.log.debug(`Socket connected`);
   }
 
   /**
@@ -172,7 +186,7 @@ export class Dgram extends EventEmitter<DgramEvents> {
    * @param {number} serverPort - Destination port.
    */
   onSent(msg: Buffer, serverAddress: string, serverPort: number): void {
-    this.log.info(`Socket sent a message to ${BLUE}${serverAddress}${db}:${BLUE}${serverPort}${db}`);
+    if (this.verbose) this.log.debug(`Socket sent ${BLUE}${msg.length}${db} bytes to ${BLUE}${serverAddress}${db}:${BLUE}${serverPort}${db}`);
   }
 
   /**
@@ -182,7 +196,7 @@ export class Dgram extends EventEmitter<DgramEvents> {
    * @param {dgram.RemoteInfo} rinfo - Sender address information.
    */
   onMessage(msg: Buffer, rinfo: dgram.RemoteInfo): void {
-    this.log.info(`Socket received a message from ${BLUE}${rinfo.family}${nf} ${BLUE}${rinfo.address}${nf}:${BLUE}${rinfo.port}${nf}`);
+    if (this.verbose) this.log.debug(`Socket received ${BLUE}${msg.length}${nf} bytes from ${BLUE}${rinfo.family}${nf} ${BLUE}${rinfo.address}${nf}:${BLUE}${rinfo.port}${nf}`);
   }
 
   /**
@@ -191,7 +205,7 @@ export class Dgram extends EventEmitter<DgramEvents> {
    * @param {AddressInfo} address - Bound address information.
    */
   onListening(address: AddressInfo): void {
-    this.log.info(`Socket listening on ${BLUE}${address.family}${nf} ${BLUE}${address.address}${nf}:${BLUE}${address.port}${nf}`);
+    this.log.debug(`Socket listening on ${BLUE}${address.family}${nf} ${BLUE}${address.address}${nf}:${BLUE}${address.port}${nf}`);
     this.onReady(address);
   }
 
@@ -201,16 +215,16 @@ export class Dgram extends EventEmitter<DgramEvents> {
    * @param {AddressInfo} address - Bound address information.
    */
   onReady(address: AddressInfo): void {
-    this.log.info(`Socket ready on ${BLUE}${address.family}${nf} ${BLUE}${address.address}${nf}:${BLUE}${address.port}${nf}`);
+    this.log.debug(`Socket ready on ${BLUE}${address.family}${nf} ${BLUE}${address.address}${nf}:${BLUE}${address.port}${nf}`);
     this.emit('ready', address);
   }
 
   /**
-   * Retrieves the IPv4 address of the specified network interface or the first external IPv4 interface if no interface is specified.
+   * Retrieves the IPv4 address of the specified network interface or the first external non-excluded IPv4 interface if no interface is specified.
    * Throws an error if no suitable interface or address is found.
    *
    * @param {string} networkInterface - The name of the network interface to retrieve the IPv4 address from. If not specified, the first external IPv4 interface will be used.
-   * @returns {string | undefined} The IPv4 address of the specified network interface or the first external IPv4 interface.
+   * @returns {string | undefined} The IPv4 address of the specified network interface or the first external non-excluded IPv4 interface.
    * @throws {Error} if no suitable interface or address is found.
    */
   getIpv4InterfaceAddress(networkInterface?: string): string | undefined {
@@ -255,11 +269,11 @@ export class Dgram extends EventEmitter<DgramEvents> {
   }
 
   /**
-   * Retrieves the IPv6 address of the specified network interface or the first external IPv6 interface if no interface is specified.
+   * Retrieves the IPv6 address of the specified network interface or the first external non-excluded IPv6 interface if no interface is specified.
    * Throws an error if no suitable interface or address is found.
    *
    * @param {string} [networkInterface] - The name of the network interface to retrieve the IPv6 address from. If not specified, the first external IPv6 interface will be used.
-   * @returns {string | undefined} The IPv6 address of the specified network interface or the first external IPv6 interface.
+   * @returns {string | undefined} The IPv6 address of the specified network interface or the first external non-excluded IPv6 interface.
    * @throws {Error} If no suitable interface or address is found.
    */
   getIpv6InterfaceAddress(networkInterface?: string): string | undefined {
@@ -298,7 +312,7 @@ export class Dgram extends EventEmitter<DgramEvents> {
     const linkLocalAddress = addresses?.find((addr) => addr.family === 'IPv6' && !addr.internal && addr.address.startsWith('fe80'));
     if (linkLocalAddress) {
       this.log.debug('Found IPv6 link-local address');
-      return linkLocalAddress.scopeid ? `${linkLocalAddress.address}%${process.platform === 'win32' ? linkLocalAddress.scopeid : networkInterface}` : linkLocalAddress.address;
+      return linkLocalAddress.scopeid ? linkLocalAddress.address + interfaceZone(networkInterface, linkLocalAddress.scopeid) : linkLocalAddress.address;
     }
     this.log.debug('No IPv6 link-local address found');
 
@@ -338,7 +352,7 @@ export class Dgram extends EventEmitter<DgramEvents> {
   }
 
   /**
-   *  Retrieves the scope ID of the first found IPv6 address on the specified network interface or on any interface if none is specified.
+   *  Retrieves the scope ID of the first found IPv6 address on the specified network interface or on any non-excluded interface if none is specified.
    *
    * @param {string} [interfaceName] - The name of the network interface. If not provided, the first found IPv6 address will be used.
    * @returns {string} The scope ID of the first found IPv6 address or an empty string.
@@ -350,10 +364,8 @@ export class Dgram extends EventEmitter<DgramEvents> {
       if (!interfaceName && this.excludedInterfaceNamePattern.test(name)) continue;
       const iface = interfaces[name];
       if (iface) {
-        const ipv6Address = iface.find((addr) => addr.family === 'IPv6' && !addr.internal && addr.scopeid);
-        if (ipv6Address) {
-          return process.platform === 'win32' ? '%' + String(ipv6Address.scopeid) : '%' + name; // Use the scope ID for Windows, or the interface name for non-Windows platforms
-        }
+        const scopeid = iface.find((addr) => addr.family === 'IPv6' && !addr.internal && addr.scopeid)?.scopeid;
+        if (scopeid) return interfaceZone(name, scopeid);
       }
     }
     return '';
@@ -446,4 +458,65 @@ export class Dgram extends EventEmitter<DgramEvents> {
       }
     }
   }
+}
+
+/**
+ * Returns true when an IPv6 address is link-local (`fe80::/10`).
+ *
+ * @param {string} address - The address.
+ * @returns {boolean} True if link-local.
+ */
+export function isLinkLocalIpv6(address: string): boolean {
+  return /^fe[89ab][0-9a-f]:/i.test(address);
+}
+
+/**
+ * Returns the zone of an interface for a scoped IPv6 address (RFC 4007 § 11): the interface name, or the interface index on Windows.
+ *
+ * @param {string} name - The interface name.
+ * @param {number} scopeid - The scope id of an IPv6 address of the interface.
+ * @returns {string} The zone with its `%`, e.g. `%en0` or `%7`.
+ */
+export function interfaceZone(name: string, scopeid: number): string {
+  return `%${process.platform === 'win32' ? scopeid : name}`;
+}
+
+/**
+ * Returns the zone of the interface a packet was received on, for the link-local IPv6 addresses it carries (RFC 4007 § 11):
+ * the zone of a link-local sender as Node.js reports it, else the given interface, else the only local interface whose subnet holds the sender.
+ * The zone is the interface name, or the interface index on Windows.
+ *
+ * @param {string} source - The sender address of the packet, e.g. `fe80::1%en0` or `192.168.1.10`.
+ * @param {string} [interfaceName] - The interface the socket is bound to, or undefined for all.
+ * @returns {string | undefined} The zone with its `%`, e.g. `%en0`, or undefined when the interface cannot be determined.
+ */
+export function receivingZone(source: string, interfaceName?: string): string | undefined {
+  const separator = source.indexOf('%');
+  if (separator !== -1) return source.slice(separator);
+  const interfaces = os.networkInterfaces();
+  const names =
+    interfaceName === undefined
+      ? Object.entries(interfaces)
+          .filter(([, infos]) => (infos ?? []).some((info) => !info.internal && onSubnet(source, info)))
+          .map(([name]) => name)
+      : [interfaceName];
+  if (names.length !== 1) return undefined; // No interface, or more than one: the link cannot be told
+  if (process.platform !== 'win32') return interfaceZone(names[0], 0); // The interface index is needed on Windows only
+  const scopeId = interfaces[names[0]]?.find((info) => info.family === 'IPv6' && info.scopeid)?.scopeid;
+  return scopeId === undefined ? undefined : interfaceZone(names[0], scopeId);
+}
+
+/**
+ * Returns true when an address is in the subnet of a local interface address of the same family.
+ *
+ * @param {string} address - The address, without zone.
+ * @param {os.NetworkInterfaceInfo} info - The local interface address.
+ * @returns {boolean} True if on the subnet, false also when the address is not valid.
+ */
+export function onSubnet(address: string, info: os.NetworkInterfaceInfo): boolean {
+  const family = address.includes(':') ? 'ipv6' : 'ipv4';
+  if (!info.cidr || family !== info.family.toLowerCase()) return false;
+  const subnet = new BlockList();
+  subnet.addSubnet(info.address.split('%')[0], Number(info.cidr.split('/')[1]), family);
+  return subnet.check(address, family);
 }

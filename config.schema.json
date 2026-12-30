@@ -216,7 +216,7 @@
       "interfaceName": {
         "title": "Network interface",
         "type": "string",
-        "description": "Optional network interface to use for mDNS discovery (e.g. eth0)."
+        "description": "Optional network interface to use for mDNS discovery: its name (e.g. eth0) or IP address."
       },
       "debug": {
         "title": "Debug logging",

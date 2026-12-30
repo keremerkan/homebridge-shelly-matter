@@ -12,6 +12,7 @@ const ESC = '\u001b';
 // Base ANSI codes
 export const RESET = `${ESC}[0m`;
 export const BRIGHT = `${ESC}[1m`;
+export const RED = `${ESC}[31m`;
 export const GREEN = `${ESC}[32m`;
 export const YELLOW = `${ESC}[33m`;
 export const BLUE = `${ESC}[34m`;

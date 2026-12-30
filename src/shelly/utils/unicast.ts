@@ -3,7 +3,7 @@
  * @description This file contains the class Unicast.
  * @author Luca Liguori
  * @created 2025-03-22
- * @version 1.0.0
+ * @version 1.0.3
  * @license Apache-2.0
  *
  * Copyright 2025, 2026, 2027 Luca Liguori.
@@ -22,7 +22,7 @@
  */
 
 // Node.js imports
-import type { RemoteInfo } from 'node:dgram';
+import type { SocketType } from 'node:dgram';
 import type { AddressInfo } from 'node:net';
 
 // AnsiLogger imports
@@ -35,19 +35,20 @@ import { Dgram } from './dgram.js';
  * This class implements a unicast dgram socket.
  */
 export class Unicast extends Dgram {
+  /** The port to bind to. Undefined or 0 means any available port. */
   port: number | undefined;
 
   /**
    * Creates an instance of Unicast.
    *
    * @param {string} name - The name of the socket.
-   * @param {'udp4' | 'udp6'} socketType - The type of the socket (IPv4 or IPv6).
+   * @param {SocketType} socketType - The type of the socket (IPv4 or IPv6).
    * @param {boolean | undefined} reuseAddr - Whether to allow address reuse. Defaults to true.
    * @param {string} [interfaceName] - The name of the network interface to bind to. If provided, the interfaceAddress will be determined based on this name if not explicitly provided.
    * @param {string} [interfaceAddress] - The address of the network interface to bind to. If not provided, it will be determined based on the interfaceName.
    * @param {number} [port] - The port number to bind to. If not provided, it will bind to any available port.
    */
-  constructor(name: string, socketType: 'udp4' | 'udp6', reuseAddr: boolean | undefined = true, interfaceName?: string, interfaceAddress?: string, port?: number) {
+  constructor(name: string, socketType: SocketType, reuseAddr: boolean | undefined = true, interfaceName?: string, interfaceAddress?: string, port?: number) {
     super(name, socketType, reuseAddr, interfaceName, interfaceAddress);
     this.port = port;
   }
@@ -71,7 +72,14 @@ export class Unicast extends Dgram {
     // address 0.0.0.0 or :: means "bind to all available addresses"
     this.log.debug(`Binding dgram unicast socket to ${BLUE}${this.interfaceAddress ?? 'all available addresses'}${db} on port ${BLUE}${this.port ?? 'any available port'}${db}...`);
     this.socket.bind(this.port, this.interfaceAddress, () => {
-      const address = this.socket.address();
+      // The bind callback runs after the 'listening' listeners: a 'listening' listener may already have closed the socket.
+      let address: AddressInfo;
+      try {
+        address = this.socket.address();
+      } catch {
+        this.log.debug(`Dgram unicast socket closed before the bind callback ran`);
+        return;
+      }
       this.log.debug(`Dgram unicast socket bound to ${BLUE}${address.family}${db} ${BLUE}${address.address}${db}:${BLUE}${address.port}${db}`);
       this.emit('bound', address);
     });
@@ -87,16 +95,6 @@ export class Unicast extends Dgram {
     this.socket.setBroadcast(true);
     this.log.debug(`Dgram unicast socket broadcast enabled`);
     this.emit('ready', address);
-  }
-
-  /**
-   * Event handler for the 'message' event. This event is emitted when a datagram message is received.
-   *
-   * @param {Buffer} msg - The message buffer.
-   * @param {RemoteInfo} rinfo - The remote info.
-   */
-  override onMessage(msg: Buffer, rinfo: RemoteInfo): void {
-    this.log.debug(`Socket received a message from ${BLUE}${rinfo.family}${db} ${BLUE}${rinfo.address}${db}:${BLUE}${rinfo.port}${db}`);
   }
 
   /**

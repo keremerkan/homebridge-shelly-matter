@@ -14,14 +14,19 @@ No HAP accessories are published; the plugin runs best in a child bridge with
 
 - `src/shelly/` — **vendored** Shelly protocol layer from
   [Luligu/matterbridge-shelly](https://github.com/Luligu/matterbridge-shelly)
-  **release 2.8.3** (Apache-2.0, see `NOTICE`). Keep diffs against upstream
+  **release 2.9.0** (Apache-2.0, see `NOTICE`). Keep diffs against upstream
   MINIMAL so future syncs stay easy: the only local changes are import
   rewrites (`matterbridge/logger` and `node-ansi-logger` → the local
   `./utils/logger.js` shim, `matterbridge/utils` → `./utils/index.js`,
-  `matterbridge/dgram` → `./utils/unicast.js`),
-  `src/shelly/utils/` vendored from Luligu/matterbridge (`dgram.ts` +
-  `unicast.ts` from its `packages/dgram`, with the matterbridge CLI-flag
-  `hasParameter` verbose/debug/silent lookups replaced by plain `false`; plus
+  `matterbridge/dgram` → `./utils/network.js`, our index of the vendored parts),
+  `src/shelly/utils/` vendored from Luligu/matterbridge 3.11.9 (`dgram.ts`,
+  `multicast.ts`, `mdns.ts`, `coap.ts`, `unicast.ts` from its `packages/dgram`,
+  with the CLI-flag `hasParameter` lookups replaced by plain `false`,
+  `isFirstOnPort` removed, the "Error decoding CoAP message" log demoted to
+  debug, and in `multicast.ts` a given outgoing address kept (0.0.0.0 = the
+  system's route; upstream moves to the first interface after 30 s).
+  `mdnsScanner.ts` and `coiotServer.ts` set `NO_INTERFACE` so that they listen
+  on every interface: upstream skips VPN/Docker/bridge ones; plus
   our own `utils/logger.ts` - a minimal node-ansi-logger replacement with a
   Homebridge-blending standard-color palette), the RPC-over-UDP detection in
   `shellyDevice.ts` `create()` gated on `shelly.udpServer.isListening` (the
@@ -31,13 +36,11 @@ No HAP accessories are published; the plugin runs best in a child bridge with
   two reconnect log lines downgraded `log.info` → `log.debug`
   (`shellyDevice.ts` "is not connected. Starting connection..." and the same
   message in `shelly.ts`) — Gen2 idle-socket reconnect cycling is normal and
-  was too noisy at info — the mdnsScanner 'warning' handler downgraded
-  `log.warn` → `log.debug` (fires for every malformed mDNS packet from any LAN
-  device; harmless, issue #4), plus
+  was too noisy at info, plus
   hardening from PR #18 (each marked `local change:` in the code): device ids
   must be plain file names before they name files in the data directory
   (`shellyDevice.ts` `create`/`saveDevicePayloads`, `mdnsScanner.ts` and
-  `coapServer.ts` `saveResponse`); the `Shelly.GetComponents` paging loops stop
+  `coiotServer.ts` `saveResponse`); the `Shelly.GetComponents` paging loops stop
   without progress or past a bound (`shellyDevice.ts`); `shellyFetch.ts`
   redacts the Authorization header in its debug log, caps bodies at 8 MiB in
   its `fetch` wrapper and keeps the abort timer armed through the 401 retry
@@ -450,6 +453,9 @@ device table. devices.json records per-channel `kinds` for the UI.
   `fixtures/regressions.mjs` holds one-off bugs (socket stop crash, hostname-only
   entries vs mDNS sightings, changes before updates are attached, negative power,
   Gen 1 by hostname);
+  `fixtures/coiot.mjs` sends every Gen 1 model's recorded CoIoT packets over the
+  real socket and `fixtures/discovery.mjs` discovers on the LAN (both take a dist
+  folder, to compare two builds);
   `fixtures/virtual-thermostat.mjs` runs the virtual thermostat (#32) through
   the real platform on a fake device over HTTP/WebSocket
   (`fixtures/rig/fake-virtual.mjs` + `thermostat-controller.mjs` do the same in the rig);
