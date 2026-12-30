@@ -61,6 +61,8 @@
         if (clampBox) sel.clampOnRelay = clampBox.checked;
         const gasSelect = field('select[data-gas', device.id);
         if (gasSelect) sel.gasAlarm = gasSelect.value;
+        const thermostatSelects = [...document.querySelectorAll(`select[data-thermostat="${CSS.escape(device.id)}"]`)];
+        if (thermostatSelects.length) sel.virtualThermostat = Object.fromEntries(thermostatSelects.map((el) => [el.dataset.role, el.value]));
         // Every channel row has a hide checkbox; only switch channels have a
         // type dropdown (covers/dimmers are fixed kinds).
         const channelKinds = view.rows.get(device.id)?.channelKinds ?? [];
@@ -129,6 +131,26 @@
       return `<br><label style="margin: 0; font-weight: normal;" title="Show the first clamp's power and energy on the relay's accessory instead of as a meter channel of its own: the relay tile then shows the wattage (as an outlet) and still switches. Use it when that clamp measures the circuit the relay switches. Changing this re-creates the device's accessories."><input type="checkbox" data-clamp="${escapeAttr(row.id)}" ${row.clampOnRelay ? 'checked' : ''}> first clamp on the relay</label>`;
     }
 
+    /** Devices with virtual components: which of them make up a thermostat. */
+    function thermostatCellHtml(row) {
+      if (row.virtualThermostat === undefined) return '';
+      const { chosen, booleans, numbers } = row.virtualThermostat;
+      const fields = [
+        ['power', 'on/off', booleans],
+        ['current', 'current temperature', numbers],
+        ['target', 'target temperature', numbers],
+        ['heating', 'heating now (optional)', booleans],
+      ];
+      const selects = fields.map(([role, label, components]) => {
+        // A chosen component the device does not list (any more) stays selectable, so saving does not drop it.
+        const listed = chosen[role] && !components.some(({ ref }) => ref === chosen[role]) ? [...components, { ref: chosen[role], name: `${chosen[role]} (not found)` }] : components;
+        const options = [{ ref: '', name: '-' }, ...listed].map(({ ref, name }) => `<option value="${escapeAttr(ref)}" ${chosen[role] === ref ? 'selected' : ''}>${escapeAttr(name)}</option>`).join('');
+        return `<label style="display: block; margin: 0; font-weight: normal;">${label} <select class="custom-select custom-select-sm" style="width: auto; display: inline-block;" data-thermostat="${escapeAttr(row.id)}" data-role="${role}">${options}</select></label>`;
+      }).join('');
+      const open = Object.values(chosen).some(Boolean) ? 'open' : '';
+      return `<details ${open} style="margin-top: 0.25rem;"><summary title="For a heating script on the Shelly that is controlled through virtual components: shows them as one thermostat in Home. Hide the relay the script switches, so that it is not switched from Home by accident.">Virtual thermostat ${UNTESTED_BADGE}</summary>${selects}</details>`;
+    }
+
     /** Which transport the device reports over, with a hint when its RPC-over-UDP setting and the plugin option disagree. */
     function transportHtml(device) {
       if (!device.transport) return '';
@@ -158,6 +180,11 @@
       return `<input type="text" class="form-control form-control-sm" data-name-entry="${escapeAttr(row.id)}" value="${escapeAttr(row.name)}" placeholder="e.g. Office Ceiling">`;
     }
 
+    /** A virtual thermostat is always an accessory of its own; other channels only when split. */
+    const channelNameHint = (kind) => (kind === 'thermostat'
+      ? 'placeholder="e.g. Living Room" title="The thermostat\'s name in the Home app."'
+      : 'placeholder="(used when split)" title="Channel name, shown in the Home app only when the device is split into separate accessories. Grouped devices always use the device name plus the channel number."');
+
     function render() {
       const rows = [];
       for (const device of devices) {
@@ -180,12 +207,12 @@
             </td>
             <td>${multi ? 'device' : ''}</td>
             <td>${row.empty ? '' : nameInputHtml(row)}</td>
-            <td>${row.empty ? emptyCellHtml(row) : multi ? `<span class="text-muted">per channel</span>${clampCellHtml(row)}` : (row.sensor ? sensorCellHtml(row) : typeCellHtml(row))}</td>
+            <td>${row.empty ? emptyCellHtml(row) : multi ? `<span class="text-muted">per channel</span>${clampCellHtml(row)}` : (row.sensor ? sensorCellHtml(row) : typeCellHtml(row))}${thermostatCellHtml(row)}</td>
             <td style="text-align: center;" title="Expose each channel as its own accessory so channels can be placed in different rooms. Changing this re-creates the accessories - reassign rooms after.">${multi && row.splittable ? `<input type="checkbox" data-split="${escapeAttr(device.id)}" ${row.split ? 'checked' : ''}>` : ''}</td>
             <td style="text-align: center;">${row.empty ? '' : `<input type="checkbox" data-hide="${escapeAttr(device.id)}" ${row.hidden ? 'checked' : ''}>`}</td>
           </tr>
           ${row.channelTypes.map((_, i) =>
-            `<tr><td>${escapeAttr(row.channelLabels[i])}</td><td><input type="text" class="form-control form-control-sm" data-channel-name="${escapeAttr(device.id)}:${i}" value="${escapeAttr(row.channelNames[i])}" placeholder="(used when split)" title="Channel name, shown in the Home app only when the device is split into separate accessories. Grouped devices always use the device name plus the channel number."></td><td>${typeCellHtml(row, i)}</td><td></td><td style="text-align: center;"><input type="checkbox" data-hide="${escapeAttr(device.id)}:${i}" ${row.channelsHidden[i] ? 'checked' : ''}></td></tr>`,
+            `<tr><td>${escapeAttr(row.channelLabels[i])}</td><td><input type="text" class="form-control form-control-sm" data-channel-name="${escapeAttr(device.id)}:${i}" value="${escapeAttr(row.channelNames[i])}" ${channelNameHint(row.channelKinds[i])}></td><td>${typeCellHtml(row, i)}</td><td></td><td style="text-align: center;"><input type="checkbox" data-hide="${escapeAttr(device.id)}:${i}" ${row.channelsHidden[i] ? 'checked' : ''}></td></tr>`,
           ).join('')}
         `);
       }
@@ -203,9 +230,19 @@
       for (const el of document.querySelectorAll('button[data-forget]')) {
         el.addEventListener('click', () => forgetDevice(el.dataset.forget, el).catch((e) => homebridge.toast.error(e.message)));
       }
+      for (const el of document.querySelectorAll('select[data-thermostat]')) {
+        el.addEventListener('change', () => applyThermostat().catch((e) => homebridge.toast.error(e.message)));
+      }
       for (const el of document.querySelectorAll('select[data-entry], input[data-name-entry], input[data-channel-name], input[data-hide], input[data-split], input[data-vibration], input[data-clamp], select[data-gas]')) {
         el.addEventListener('change', () => applySelections().catch((e) => homebridge.toast.error(e.message)));
       }
+    }
+
+    // Choosing a complete thermostat (or clearing it) adds or removes its row.
+    async function applyThermostat() {
+      await applySelections();
+      await loadView();
+      render();
     }
 
     /**

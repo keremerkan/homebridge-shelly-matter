@@ -93,6 +93,31 @@
                 "functionBody": "return false;"
               }
             },
+            "virtualThermostat": {
+              "title": "Virtual thermostat",
+              "type": "object",
+              "condition": {
+                "functionBody": "return false;"
+              },
+              "properties": {
+                "power": {
+                  "title": "On/off component",
+                  "type": "string"
+                },
+                "current": {
+                  "title": "Current temperature component",
+                  "type": "string"
+                },
+                "target": {
+                  "title": "Target temperature component",
+                  "type": "string"
+                },
+                "heating": {
+                  "title": "Heating component",
+                  "type": "string"
+                }
+              }
+            },
             "gasAlarm": {
               "title": "Gas alarm shown as",
               "type": "string",

@@ -8,8 +8,9 @@ import path from 'node:path';
 import type { API, DynamicPlatformPlugin, Logging, MatterAccessory, MatterAPI, PlatformConfig } from 'homebridge';
 import { AnsiLogger, LogLevel, TimestampFormat } from './shelly/utils/logger.js';
 
-import { clampOnRelayEnabled, configForDevice, deviceConfigs, deviceHidden, isSplittableKind, METER_TOTAL_KIND, meterConfig } from './deviceConfig.js';
+import { clampOnRelayEnabled, configForDevice, deviceConfigs, deviceHidden, isSplittableKind, METER_TOTAL_KIND, meterConfig, virtualThermostatConfig } from './deviceConfig.js';
 import { BluDevice, bluDevicesOf } from './blu.js';
+import { listVirtualComponents, VIRTUAL_THERMOSTAT_ID, type VirtualComponentInfo, VirtualThermostat } from './virtualThermostat.js';
 import { DATA_DIR, DEVICES_FILE, FORGET_FILE, MIN_HOMEBRIDGE, PLATFORM_NAME, PLUGIN_NAME, SHELLY_ID_PATTERN, UNOFFICIAL_FIRMWARE_PORT } from './settings.js';
 import { accessorySignatures, attachComponentUpdates, buildShellyAccessories, cachedAccessoryDeviceId, cachedGenerationOf, expectedShellsFromCache, mappedComponents, pushCurrentState, uuidsOf } from './shellyAccessory.js';
 import type { DiscoveredDevice } from './shelly/mdnsScanner.js';
@@ -48,6 +49,8 @@ interface KnownDevice {
   udpDestination?: string | null;
   /** Firmware version at the last connect: cache shells carry it, so a firmware update applied live is not reverted by Homebridge at the next startup. */
   firmware?: string;
+  /** The device's virtual booleans and numbers, offered by the settings UI for the virtual thermostat. */
+  virtualComponents?: VirtualComponentInfo[];
 }
 
 const HOST_RETRY_MS = 60_000;
@@ -65,7 +68,7 @@ const PROBE_INTERVAL_MS = 30_000;
 const PROBE_TIMEOUT_MS = 5_000;
 /** How long a registration keeps waiting for the Matter server to come up. */
 const REGISTER_DEADLINE_MS = 80_000;
-const OPTIONAL_DEVICE_FIELDS = ['generation', 'pendingRotation', 'sleeping', 'transport', 'udpDestination', 'gateway', 'firmware'] as const;
+const OPTIONAL_DEVICE_FIELDS = ['generation', 'pendingRotation', 'sleeping', 'transport', 'udpDestination', 'gateway', 'firmware', 'virtualComponents'] as const;
 
 /** Cuts a string to at most `max` UTF-8 bytes (Matter's string limits), never inside a character. */
 function truncateUtf8(value: string, max: number): string {
@@ -501,6 +504,7 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       // A sleeping device is unreachable most of the time: keep its payloads
       // on disk so the next startup can restore it (see restoreSleepingDevice).
       if (device.sleepMode && !device.cached && this.shelly) void device.saveDevicePayloads(this.shelly.dataPath);
+      this.addVirtualThermostat(device);
       // Serialize registrations: concurrent parts-list changes race matter.js
       // endpoint locks ("Cannot lock ... synchronously") when devices come
       // online together, and controllers can miss the dropped notification.
@@ -990,11 +994,24 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
     return this.isHidden(this.knownByHost(host)?.id ?? '', host);
   }
 
+  /** Adds the thermostat the device's entry makes of its virtual components (#32). */
+  private addVirtualThermostat(device: ShellyDevice): void {
+    const config = virtualThermostatConfig(configForDevice(this.config, device.id, this.configHost(device)));
+    if (!config || device.gen < 2) return;
+    // Added even when a component is missing: the accessory keeps its identity while a script is being reinstalled.
+    const thermostat = new VirtualThermostat(device, config);
+    device.addComponent(thermostat);
+    for (const problem of thermostat.problems()) this.log.warn(`Shelly ${device.id} virtual thermostat: ${problem}. Check its selection in the plugin settings.`);
+  }
+
   private async registerDevice(device: ShellyDevice): Promise<void> {
     // BLU devices ride the same path (see blu.ts).
     const blu = (device as unknown) instanceof BluDevice ? (device as unknown as BluDevice) : undefined;
     const host = this.configHost(device);
     const mapped = mappedComponents(device, clampOnRelayEnabled(configForDevice(this.config, device.id, host)));
+    // The settings UI adds the virtual thermostat's row itself, from the config.
+    const own = mapped.filter(({ component }) => component.id !== VIRTUAL_THERMOSTAT_ID);
+    const virtualComponents = blu ? [] : listVirtualComponents(device);
     this.rememberDevice({
       id: device.id,
       host,
@@ -1003,12 +1020,13 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       model: typeof device.model === 'string' ? device.model : undefined,
       name: typeof device.name === 'string' ? device.name : undefined,
       firmware: typeof device.firmware === 'string' && device.firmware !== '' ? device.firmware : undefined,
-      channels: mapped.length,
-      kinds: mapped.map(({ kind, total }) => (total === true ? METER_TOTAL_KIND : kind)),
-      indexes: mapped.map(({ component }) => component.index),
+      channels: own.length,
+      kinds: own.map(({ kind, total }) => (total === true ? METER_TOTAL_KIND : kind)),
+      indexes: own.map(({ component }) => component.index),
       ...(device.sleepMode ? { sleeping: true } : {}),
       transport: blu ? 'blu' : device.gen === 1 ? 'coiot' : device.udp ? 'udp' : 'websocket',
       ...(blu ? { gateway: blu.gateway.id } : {}),
+      ...(virtualComponents.length > 0 ? { virtualComponents } : {}),
       ...(device.gen >= 2 ? { udpDestination: udpDestinationOf(device) } : {}),
     });
     if (this.isHidden(device.id, host)) {

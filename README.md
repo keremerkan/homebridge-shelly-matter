@@ -159,7 +159,8 @@ if you own one and want it prioritized — we can usually provide a beta build t
 - Gen 1 color lights (RGBW2 in color mode, Color Bulb) and CCT (tunable white) channels
 - Sensors: Motion (Gen 1 Shelly Motion), BLU buttons
 - Inputs in toggle mode, and the wall inputs of relays
-- TRV / thermostats (Gen 1 Shelly TRV, Gen 2+ thermostat components)
+- TRV / thermostats (Gen 1 Shelly TRV, Gen 2+ thermostat components). A script-based thermostat
+  made of virtual components can be exposed with `virtualThermostat` (see the options below)
 
 Not mappable to Matter as what they are: gas detectors (no Matter device type; exposed as a smoke or CO alarm with `gasAlarm`), tilt.
 
@@ -241,7 +242,12 @@ Most configuration happens in the plugin settings UI: discovered devices appear 
     },
     { "host": "192.168.1.50", "powerMetering": false },
     { "device": "shellydw2-483FDAAABBCC", "name": "Package Box", "vibrationAsMotion": true },
-    { "device": "shellygas-7C87CEAABBCC", "gasAlarm": "smoke" }
+    { "device": "shellygas-7C87CEAABBCC", "gasAlarm": "smoke" },
+    {
+      "device": "shelly1minig3-543204AABBCC",
+      "virtualThermostat": { "power": "thermostat_control", "current": "measured_t", "target": "target_t", "heating": "heating" },
+      "channels": [{ "channel": 0, "hidden": true }]
+    }
   ]
 }
 ```
@@ -257,6 +263,7 @@ Most configuration happens in the plugin settings UI: discovered devices appear 
 - `powerMetering` — set `false` to drop the power/energy clusters on a metering device.
 - `vibrationAsMotion` — Door/Window sensors only (in the settings table: "impact as motion"): set `true` to expose the vibration (impact) detection as a motion sensor; an impact shows as motion for 10 seconds, each new impact restarts that window (Matter has no vibration sensor type, so Apple Home shows it as motion; off by default).
 - `gasAlarm` — Shelly Gas only (in the settings table: "alarm shown as"): `smoke` or `co` exposes the detector's alarm as a smoke or carbon monoxide alarm (mild gas = warning, heavy gas = critical; the ppm value is not shown). Matter has no gas detector type, so this is a deliberate re-mapping; not exposed by default. The detection itself is a device setting: enable vibration and raise "Vibration sensitivity" in the Shelly app (the factory default of 50 is often too low; 100 works).
+- `virtualThermostat` — Gen 2+ devices whose heating is controlled by a script through [virtual components](https://shelly-api-docs.shelly.cloud/gen2/DynamicComponents/Virtual/) (in the settings table: "Virtual thermostat", with a dropdown per component): shows them as one thermostat with Off/Heat, the current and the target temperature. `power` (boolean), `current` and `target` (numbers, in °C) are required; `heating` (boolean) tells whether it is heating right now and is optional. Each is the component's role (`target_t`, for components managed by a script) or its key (`number:201`). The thermostat is an accessory of its own; its name can be set with `{ "channel": 200, "name": "..." }`. Hide the relay the script switches, so it is not switched from Home by accident. Off by default, not hardware-confirmed yet.
 - `clampOnRelay` — EM devices with a relay (Pro EM-50, EM Gen4, Gen 1 EM / 3EM; in the settings table: "first clamp on the relay"): set `true` to show the first clamp's power and energy on the relay's accessory instead of as a meter channel of its own, so the relay tile shows the wattage (as an outlet) and still switches. Use it when that clamp measures the circuit the relay switches; the relay itself measures nothing. Off by default.
 
 Devices need no entry at all when the defaults fit — entries only record deviations.
@@ -295,7 +302,7 @@ Which transport for which device:
 ## Changing a device's accessory type or split setting
 
 Changing the accessory type of a device or channel, hiding channels, toggling
-`splitChannels`, `powerMetering`, `vibrationAsMotion`, `gasAlarm` or `clampOnRelay` — all
+`splitChannels`, `powerMetering`, `vibrationAsMotion`, `gasAlarm`, `virtualThermostat` or `clampOnRelay` — all
 composition changes are applied when the bridge restarts, so **restart
 Homebridge (or this child bridge) after saving**. Such changes deliberately
 re-create the device's Matter accessories with fresh identities (Apple Home mishandles devices that reappear with the same identity

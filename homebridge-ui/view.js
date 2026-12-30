@@ -1,4 +1,4 @@
-import { ACCESSORY_TYPES, ADDON_INDEX_MIN, channelConfig, channelHidden, clampOnRelayEnabled, configForDevice, defaultAccessoryType, deviceConfigs, deviceHidden, GAS_ALARM_MODES, gasAlarmMode, isSensorKind, isSplittableKind, METER_PHASES, METER_TOTAL_KIND, METER_TYPES, meterConfig, powerMeteringEnabled, resolveAccessoryType, resolveMeterType, splitChannelsEnabled, vibrationAsMotionEnabled } from '../dist/deviceConfig.js';
+import { ACCESSORY_TYPES, ADDON_INDEX_MIN, channelConfig, channelHidden, clampOnRelayEnabled, configForDevice, defaultAccessoryType, deviceConfigs, deviceHidden, GAS_ALARM_MODES, gasAlarmMode, isSensorKind, isSplittableKind, METER_PHASES, METER_TOTAL_KIND, METER_TYPES, meterConfig, powerMeteringEnabled, resolveAccessoryType, resolveMeterType, splitChannelsEnabled, vibrationAsMotionEnabled, VIRTUAL_THERMOSTAT_INDEX, virtualThermostatConfig } from '../dist/deviceConfig.js';
 
 /**
  * The settings table's view/apply logic, computed with the plugin's own config
@@ -19,10 +19,36 @@ const isMeterKind = (kind) => kind === 'meter' || kind === METER_TOTAL_KIND;
 const platformConfigOf = (config) => (config && typeof config === 'object' ? config : {});
 const listedDevices = (devices) => (Array.isArray(devices) ? devices : []).filter((device) => typeof device?.id === 'string');
 
+/**
+ * The device with the thermostat its config makes of its virtual components
+ * as a last channel. devices.json never lists it, so the table follows the
+ * config right away (the relay gets its own Hide box before the restart).
+ */
+const withVirtualThermostat = (device, entry) => {
+  if (!Array.isArray(device.kinds) || virtualThermostatConfig(entry) === undefined) return device;
+  return {
+    ...device,
+    channels: device.kinds.length + 1,
+    kinds: [...device.kinds, 'thermostat'],
+    indexes: [...device.kinds.map((_, position) => device.indexes?.[position] ?? position), VIRTUAL_THERMOSTAT_INDEX],
+  };
+};
+
+/** The virtual thermostat's choices, for a device that has the components for one (or is configured for one). */
+function virtualThermostatOptions(device, entry) {
+  const components = (Array.isArray(device.virtualComponents) ? device.virtualComponents : []).filter((component) => typeof component?.ref === 'string');
+  const of = (type) => components.filter((component) => component.type === type).map(({ ref, name }) => ({ ref, name: String(name ?? ref) }));
+  const [booleans, numbers] = [of('boolean'), of('number')];
+  if ((booleans.length === 0 || numbers.length < 2) && !entry?.virtualThermostat) return {};
+  const { power = '', current = '', target = '', heating = '' } = entry?.virtualThermostat ?? {};
+  return { virtualThermostat: { chosen: { power, current, target, heating }, booleans, numbers } };
+}
+
 export function deviceView({ config, devices } = {}) {
   const platformConfig = platformConfigOf(config);
-  const rows = listedDevices(devices).map((device) => {
-    const entry = configForDevice(platformConfig, device.id, device.host);
+  const rows = listedDevices(devices).map((listed) => {
+    const entry = configForDevice(platformConfig, listed.id, listed.host);
+    const device = withVirtualThermostat(listed, entry);
     const kinds = Array.isArray(device.kinds) ? device.kinds : null;
     // Sensor devices (every kind a sensor kind) are one row with a fixed
     // measurement cell: no channel rows, so no channel arrays.
@@ -44,6 +70,7 @@ export function deviceView({ config, devices } = {}) {
       if (isMeterKind(kind)) return triphase && index < METER_PHASES.length ? METER_PHASES[index].replace(/^./, (c) => c.toLowerCase()) : `meter ${index + 1}`;
       if (isSensorKind(kind)) return kinds.filter((k) => k === kind).length > 1 && index >= ADDON_INDEX_MIN ? `${kind} ${index - ADDON_INDEX_MIN + 1}` : kind;
       if (kind === 'button') return `button ${index + 1}`;
+      if (kind === 'thermostat') return 'thermostat';
       return `ch ${index + 1}`;
     };
     const typeOf = (channel) => {
@@ -68,7 +95,8 @@ export function deviceView({ config, devices } = {}) {
       hidden: deviceHidden(entry),
       split: splitChannelsEnabled(entry),
       sensor,
-      splittable: kinds === null || kinds.every(isSplittableKind),
+      // The virtual thermostat is always an accessory of its own.
+      splittable: listed.kinds == null || (listed.kinds.every(isSplittableKind) && (channelCount === 0 || listed.kinds.length > 1)),
       sensorKinds: kinds?.filter(isSensorKind) ?? [],
       // Connected, but nothing to expose (a BLU gateway, or a model not mapped
       // yet): no name, type or hide control. A gateway's BLU devices are rows of their own.
@@ -79,6 +107,7 @@ export function deviceView({ config, devices } = {}) {
       ...(kinds?.includes('gas') ? { gasAlarm: gasAlarmMode(entry) ?? 'off' } : {}),
       // EM devices: a relay next to clamps.
       ...(actuatorIndexes.length > 0 && kinds.some(isMeterKind) ? { clampOnRelay: clampOnRelayEnabled(entry) } : {}),
+      ...virtualThermostatOptions(listed, entry),
     };
   });
   return { types: [...ACCESSORY_TYPES], meterTypes: [...METER_TYPES], gasAlarmModes: [...GAS_ALARM_MODES], untested: UNTESTED_KINDS, rows };
@@ -108,8 +137,10 @@ export function applyView({ config, devices, selections, forgotten } = {}) {
     return true;
   });
 
-  for (const device of list) {
-    const prior = configForDevice(platformConfig, device.id, device.host);
+  for (const listed of list) {
+    const prior = configForDevice(platformConfig, listed.id, listed.host);
+    // The table was rendered from the prior config.
+    const device = withVirtualThermostat(listed, prior);
     const sel = chosen.get(device.id);
     // Always record the current IP so the plugin keeps working if mDNS
     // discovery is disabled later; with mDNS on it is harmlessly redundant.
@@ -130,6 +161,8 @@ export function applyView({ config, devices, selections, forgotten } = {}) {
     const gas = gasAlarmMode(sel?.gasAlarm !== undefined ? sel : prior);
     if (gas !== undefined) entry.gasAlarm = gas;
     if (sel?.clampOnRelay ?? clampOnRelayEnabled(prior)) entry.clampOnRelay = true;
+    const thermostat = Object.fromEntries(Object.entries(sel?.virtualThermostat ?? prior?.virtualThermostat ?? {}).filter(([, ref]) => typeof ref === 'string' && ref !== ''));
+    if (Object.keys(thermostat).length > 0) entry.virtualThermostat = thermostat;
     if (sel?.hidden === true) entry.hidden = true;
     // Split is the default; only the grouped choice is a deviation worth recording.
     if (sel?.split === false) entry.splitChannels = false;
@@ -151,7 +184,8 @@ export function applyView({ config, devices, selections, forgotten } = {}) {
         }
         return channelEntry;
       })
-      .filter((channelEntry) => Object.keys(channelEntry).length > 1); // more than just the address = a recorded deviation
+      .filter((channelEntry) => Object.keys(channelEntry).length > 1) // more than just the address = a recorded deviation
+      .filter((channelEntry) => channelEntry.channel !== VIRTUAL_THERMOSTAT_INDEX || virtualThermostatConfig(entry) !== undefined);
     if (channels.length > 0) entry.channels = channels;
     // A device the plugin has not connected to yet (no kinds recorded) shows
     // no channel rows, so its hand-written channel settings must survive.

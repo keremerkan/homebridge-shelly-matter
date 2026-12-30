@@ -48,6 +48,24 @@ export interface ShellyChannelConfig {
 }
 
 /**
+ * Which virtual components make up the thermostat (#32): each a component's
+ * role (`target_t`) or key (`number:201`).
+ */
+export interface VirtualThermostatConfig {
+  /** Boolean that switches the thermostat on and off. */
+  power: string;
+  /** Number with the measured temperature. */
+  current: string;
+  /** Number with the target temperature. */
+  target: string;
+  /** Boolean that is true while heating. */
+  heating?: string;
+}
+
+/** The virtual thermostat's config `channel` number: clear of the device's own channels and add-on probes. */
+export const VIRTUAL_THERMOSTAT_INDEX = 200;
+
+/**
  * One entry in the `devices` config array - one physical device.
  * Entries with only `host` add a device that mDNS cannot find; the entry then
  * applies to the device created from that host. For multi-channel devices the
@@ -75,6 +93,8 @@ export interface ShellyDeviceConfig {
    * relay switches; OFF by default.
    */
   clampOnRelay?: boolean;
+  /** Expose the device's virtual components (of a heating script) as a thermostat; not exposed unless set. */
+  virtualThermostat?: Partial<VirtualThermostatConfig>;
   /**
    * Multi-channel devices only: expose each channel as its own accessory
    * (assignable to its own room). ON by default - set false to expose the
@@ -144,6 +164,13 @@ export const gasAlarmMode = (entry: ShellyDeviceConfig | undefined): GasAlarmMod
 
 /** The first EM clamp rides on the relay only when the entry opts in. */
 export const clampOnRelayEnabled = (entry: ShellyDeviceConfig | undefined): boolean => entry?.clampOnRelay === true;
+
+/** The virtual thermostat, once all its mandatory components are chosen. */
+export function virtualThermostatConfig(entry: ShellyDeviceConfig | undefined): VirtualThermostatConfig | undefined {
+  const isRef = (ref: unknown): ref is string => typeof ref === 'string' && ref !== '';
+  const { power, current, target, heating } = entry?.virtualThermostat ?? {};
+  return isRef(power) && isRef(current) && isRef(target) ? { power, current, target, ...(isRef(heating) ? { heating } : {}) } : undefined;
+}
 
 /** Vibration exposed as a motion sensor only when the entry opts in. */
 export const vibrationAsMotionEnabled = (entry: ShellyDeviceConfig | undefined): boolean => entry?.vibrationAsMotion === true;

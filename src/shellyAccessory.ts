@@ -3,7 +3,7 @@ import type { MatterAccessory } from 'homebridge';
 // Not re-exported from 'homebridge', so derive the part type from MatterAccessory.
 type MatterAccessoryPart = NonNullable<MatterAccessory['parts']>[number];
 
-import { ADDON_INDEX_MIN, type AccessoryType, channelConfig, channelHidden, clampOnRelayEnabled, type ComponentKind, configForDevice, GAS_ALARM_MODES, type GasAlarmMode, gasAlarmMode, isSensorKind, isSplittableKind, METER_PHASES, meterConfig, powerMeteringEnabled, resolveAccessoryType, resolveMeterType, type SensorKind, splitChannelsEnabled, vibrationAsMotionEnabled } from './deviceConfig.js';
+import { ADDON_INDEX_MIN, type AccessoryType, channelConfig, channelHidden, clampOnRelayEnabled, type ComponentKind, configForDevice, GAS_ALARM_MODES, type GasAlarmMode, gasAlarmMode, isSensorKind, isSplittableKind, METER_PHASES, meterConfig, powerMeteringEnabled, resolveAccessoryType, resolveMeterType, type SensorKind, splitChannelsEnabled, vibrationAsMotionEnabled, virtualThermostatConfig } from './deviceConfig.js';
 import type { ShellyMatterPlatform } from './platform.js';
 import { type BluDevice, TRV_MAX_C, TRV_MIN_C } from './blu.js';
 import { hueSatToRgb, MIREDS_MAX, MIREDS_MIN, miredsFromRgbw, miredsToRgb, miredsToRgbw, type Rgb, rgbToHueSat, rgbToRgbw, rgbToXy, rgbwToRgb, xyToRgb } from './color.js';
@@ -12,6 +12,7 @@ import { shellyFetch } from './shelly/shellyFetch.js';
 import type { ShellyDevice } from './shelly/shellyDevice.js';
 import type { ShellyData, ShellyDataType } from './shelly/shellyTypes.js';
 import { deepEqual, getErrorMessage, isValidNumber, isValidObject } from './shelly/utils/index.js';
+import { VIRTUAL_THERMOSTAT_ID, VirtualThermostat } from './virtualThermostat.js';
 
 /** A gas detector's part token names the alarm it is shown as ('smokealarm' | 'coalarm'), distinct from a real smoke sensor's 'smoke'. */
 type GasToken = `${GasAlarmMode}alarm`;
@@ -21,7 +22,7 @@ const gasTokenOf = (mode: GasAlarmMode): GasToken => `${mode}alarm`;
  * for gas detectors, the kind for everything else. Tokens are embedded in
  * part ids and identity seeds - never rename one.
  */
-type PartToken = Exclude<ComponentKind, 'switch' | 'gas'> | AccessoryType | GasToken | 'meteroutlet';
+type PartToken = Exclude<ComponentKind, 'switch' | 'gas'> | AccessoryType | GasToken | 'meteroutlet' | 'virtualthermostat';
 
 /** Part name suffix per sensor kind (identity-bearing: cached display names must keep matching). */
 const SENSOR_PART_LABEL: Record<SensorKind, string> = { temperature: 'Temperature', humidity: 'Humidity', flood: 'Water Leak', contact: 'Contact', illuminance: 'Light', vibration: 'Vibration', motion: 'Motion', smoke: 'Smoke', gas: 'Gas' };
@@ -293,7 +294,13 @@ const PROPERTY_MAP: PropertyRow[] = [
   { property: 'motion', cluster: 'occupancySensing', convert: (v) => (typeof v === 'boolean' || typeof v === 'number' ? { occupancy: { occupied: v === true || v === 1 } } : undefined), kinds: ['motion'] },
   // BLU TRV (°C; Matter 0.01 °C). It has no off: its frost-protection minimum is shown as Off (see handlersFor).
   { property: 'current_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v, -50, 100) ? { localTemperature: Math.round(v * 100) } : undefined), kinds: ['thermostat'] },
-  { property: 'target_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v, TRV_MIN_C, TRV_MAX_C) ? { occupiedHeatingSetpoint: Math.round(v * 100), systemMode: v <= TRV_MIN_C ? SYSTEM_MODE_OFF : SYSTEM_MODE_HEAT } : undefined), kinds: ['thermostat'] },
+  { property: 'target_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v, TRV_MIN_C, TRV_MAX_C) ? { occupiedHeatingSetpoint: Math.round(v * 100), systemMode: v <= TRV_MIN_C ? SYSTEM_MODE_OFF : SYSTEM_MODE_HEAT } : undefined), tokens: ['thermostat'] },
+  // Virtual thermostat: its own on/off, limits from the target component, and whether it heats.
+  { property: 'min_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v) ? { absMinHeatSetpointLimit: Math.round(v * 100), minHeatSetpointLimit: Math.round(v * 100) } : undefined), tokens: ['virtualthermostat'] },
+  { property: 'max_C', cluster: 'thermostat', convert: (v) => (isValidNumber(v) ? { absMaxHeatSetpointLimit: Math.round(v * 100), maxHeatSetpointLimit: Math.round(v * 100) } : undefined), tokens: ['virtualthermostat'] },
+  { property: 'target_C', cluster: 'thermostat', convert: (v, c) => (isValidNumber(v, Number(c?.getValue('min_C')), Number(c?.getValue('max_C'))) ? { occupiedHeatingSetpoint: Math.round(v * 100) } : undefined), tokens: ['virtualthermostat'] },
+  { property: 'on', cluster: 'thermostat', convert: (v) => (typeof v === 'boolean' ? { systemMode: v ? SYSTEM_MODE_HEAT : SYSTEM_MODE_OFF } : undefined), tokens: ['virtualthermostat'] },
+  { property: 'heating', cluster: 'thermostat', convert: (v) => (typeof v === 'boolean' ? { thermostatRunningState: { heat: v } } : undefined), tokens: ['virtualthermostat'] },
   // Smoke sensors: Gen 2+ report smoke:N.alarm, Gen 1 a bare smoke flag. Matter AlarmState Critical (2) while alarming.
   { property: 'alarm', cluster: 'smokeCoAlarm', convert: smokeFragment, kinds: ['smoke'] },
   { property: 'smoke', cluster: 'smokeCoAlarm', convert: smokeFragment, kinds: ['smoke'] },
@@ -479,6 +486,9 @@ export function mappedComponents(device: ShellyDevice, clampOnRelay = false): Ma
   if (![...device].some(([, component]) => isSwitchComponent(component) || isCoverComponent(component) || isLightComponent(component))) {
     for (const [, component] of device) if (isButtonInput(component)) mapped.push({ component, kind: 'button' });
   }
+  // Last: it is configured on top of whatever the device is.
+  const virtual = device.getComponent(VIRTUAL_THERMOSTAT_ID);
+  if (virtual) mapped.push({ component: virtual, kind: 'thermostat' });
   return mapped;
 }
 
@@ -515,6 +525,17 @@ interface PartShape {
 }
 const ON_OFF_AT_REST: ClusterState = { onOff: false };
 const smokeCoAtRest = (state: 'smokeState' | 'coState'): ClusterState => ({ [state]: 0, expressedState: 0, testInProgress: false });
+/** Heating only (Homebridge picks the Heating feature from occupiedHeatingSetpoint). */
+const thermostatAtRest = (minC: number, maxC: number): ClusterState => ({
+  localTemperature: null,
+  occupiedHeatingSetpoint: 2000,
+  systemMode: SYSTEM_MODE_HEAT,
+  controlSequenceOfOperation: 2, // HeatingOnly
+  absMinHeatSetpointLimit: minC * 100,
+  absMaxHeatSetpointLimit: maxC * 100,
+  minHeatSetpointLimit: minC * 100,
+  maxHeatSetpointLimit: maxC * 100,
+});
 const PART_SHAPES: Record<PartToken, PartShape> = {
   light: { kind: 'switch', deviceType: 'OnOffLight', clusters: { onOff: ON_OFF_AT_REST } },
   outlet: { kind: 'switch', deviceType: 'OnOffOutlet', clusters: { onOff: ON_OFF_AT_REST } },
@@ -543,23 +564,9 @@ const PART_SHAPES: Record<PartToken, PartShape> = {
   illuminance: { kind: 'illuminance', deviceType: 'LightSensor', clusters: { illuminanceMeasurement: { measuredValue: null } } },
   vibration: { kind: 'vibration', deviceType: 'MotionSensor', clusters: { occupancySensing: { occupancy: { occupied: false } } } },
   motion: { kind: 'motion', deviceType: 'MotionSensor', clusters: { occupancySensing: { occupancy: { occupied: false } } } },
-  // Heating only (Homebridge picks the Heating feature from occupiedHeatingSetpoint).
-  thermostat: {
-    kind: 'thermostat',
-    deviceType: 'Thermostat',
-    clusters: {
-      thermostat: {
-        localTemperature: null,
-        occupiedHeatingSetpoint: 2000,
-        systemMode: SYSTEM_MODE_HEAT,
-        controlSequenceOfOperation: 2, // HeatingOnly
-        absMinHeatSetpointLimit: TRV_MIN_C * 100,
-        absMaxHeatSetpointLimit: TRV_MAX_C * 100,
-        minHeatSetpointLimit: TRV_MIN_C * 100,
-        maxHeatSetpointLimit: TRV_MAX_C * 100,
-      },
-    },
-  },
+  thermostat: { kind: 'thermostat', deviceType: 'Thermostat', clusters: { thermostat: thermostatAtRest(TRV_MIN_C, TRV_MAX_C) } },
+  // Made of virtual components (#32), see virtualThermostat.ts.
+  virtualthermostat: { kind: 'thermostat', deviceType: 'Thermostat', clusters: { thermostat: { ...thermostatAtRest(5, 30), systemMode: SYSTEM_MODE_OFF, thermostatRunningState: { heat: false } } } },
   smoke: { kind: 'smoke', deviceType: 'SmokeSensor', clusters: { smokeCoAlarm: smokeCoAtRest('smokeState') } },
   smokealarm: { kind: 'gas', deviceType: 'SmokeSensor', clusters: { smokeCoAlarm: smokeCoAtRest('smokeState') } },
   coalarm: { kind: 'gas', deviceType: 'SmokeSensor', clusters: { smokeCoAlarm: smokeCoAtRest('coState') } },
@@ -629,6 +636,25 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
     return component;
   };
 
+  if (token === 'virtualthermostat') {
+    // Like the TRV below: these run on every change and after the write was
+    // accepted, so only a value the device does not have yet is sent.
+    const send = (property: 'on' | 'target_C', wanted: boolean | number) => {
+      const component = lookup('set the virtual thermostat of');
+      if (!(component instanceof VirtualThermostat)) return;
+      const current = component.getValue(property);
+      if (typeof wanted === 'number' && isValidNumber(current) ? Math.abs(current - wanted) < 0.05 : current === wanted) return;
+      if (typeof wanted === 'number') component.setTarget(wanted);
+      else component.setOn(wanted);
+      platform.commandSent(deviceId);
+    };
+    return {
+      thermostat: {
+        occupiedHeatingSetpointChange: ((request: { occupiedHeatingSetpoint: number }) => send('target_C', request.occupiedHeatingSetpoint / 100)) as never,
+        systemModeChange: ((request: { systemMode: number }) => send('on', request.systemMode !== SYSTEM_MODE_OFF)) as never,
+      },
+    };
+  }
   if (kind === 'thermostat') {
     // Homebridge runs these on EVERY change, including the device's own
     // reports pushed by the plugin - so only a value the TRV does not have yet
@@ -913,6 +939,17 @@ function composeAccessories(
   battery?: ClusterState,
 ): MatterAccessory[] {
   const entry = configForDevice(platform.config, deviceId, host);
+  // The virtual thermostat is always an accessory of its own with its own
+  // identity: adding it leaves the device's other accessories untouched.
+  const virtual = all.find(({ componentId }) => componentId === VIRTUAL_THERMOSTAT_ID);
+  if (virtual) {
+    const others = composeAccessories(platform, deviceId, host, fallbackName, generation, all.filter((component) => component !== virtual), actuatorIndexes, template, battery);
+    const own = channelConfig(entry, virtual.index);
+    if (virtualThermostatConfig(entry) === undefined || channelHidden(own)) return others;
+    const deviceName = entry?.name ?? fallbackName;
+    const base = { deviceId, deviceName, generation, ...(actuatorIndexes.length > 0 ? { actuatorIndexes } : {}) };
+    return [...others, composeOne(platform, base, [{ ...virtual, token: 'virtualthermostat' }], `${deviceId}|virtualthermostat${generationSuffix(generation)}`, own?.name ?? `${deviceName} Thermostat`, template)];
+  }
   const configOf = ({ kind, index }: Composable) => (kind === 'meter' ? meterConfig(entry, index, actuatorIndexes) : channelConfig(entry, index));
   const metering = powerMeteringEnabled(entry);
   const vibration = vibrationAsMotionEnabled(entry);
@@ -1024,6 +1061,7 @@ const KIND_BY_COMPONENT_PREFIX: Record<string, ComponentKind> = {
   rgb: 'color',
   rgbw: 'color',
   blutrv: 'thermostat',
+  virtualthermostat: 'thermostat',
 };
 
 const isElectrical = (cluster: string): boolean => cluster === 'electricalPowerMeasurement' || cluster === 'electricalEnergyMeasurement';

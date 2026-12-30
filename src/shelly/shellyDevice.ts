@@ -60,6 +60,8 @@ interface ShellyDeviceEvents {
   bthomesensor_event: [addr: string, sensorName: string, sensorIndex: number, event: ShellyEvent];
   bthomedevice_update: [addr: string, rssi: number, packet_id: number, last_updated_ts: number];
   bthomesensor_update: [addr: string, sensorName: string, sensorIndex: number, value: ShellyDataType];
+  // local change: virtual components (boolean:N, number:N)
+  virtual_update: [key: string, status: ShellyData];
 }
 
 /**
@@ -111,7 +113,8 @@ export class ShellyDevice extends EventEmitter<ShellyDeviceEvents> {
   private shellyPayload: ShellyData | null = null;
   private statusPayload: ShellyData | null = null;
   private settingsPayload: ShellyData | null = null;
-  private componentsPayload: ShellyData | null = null;
+  /** local change: public, read by the virtual thermostat. */
+  componentsPayload: ShellyData | null = null;
   readonly bthomeTrvs = new Map<string, { id: number; key: string; addr: string; bthomedevice: string }>();
   readonly bthomeDevices = new Map<
     string,
@@ -1125,6 +1128,9 @@ export class ShellyDevice extends EventEmitter<ShellyDeviceEvents> {
         } else {
           this.log.debug(`*Unknown bthomesensor ${key}`);
         }
+      } else if (/^(boolean|number):\d+$/.test(key) && isValidObject(data[key])) {
+        // local change
+        this.emit('virtual_update', key, data[key] as ShellyData);
       }
     }
 

@@ -44,11 +44,25 @@ No HAP accessories are published; the plugin runs best in a child bridge with
   and the body read; `devicepower:N` components
   limited to 0-15 and one sleeping-device refresh at a time, every 30 s
   (`shellyDevice.ts`); `wsClient.ts` `stop()` keeps a no-op 'error' listener (a
-  socket stopped while connecting emits 'error' later, which crashed the process). Do not refactor or "improve" this layer. Since 2.7.0
+  socket stopped while connecting emits 'error' later, which crashed the process);
+  `onUpdate` emits `virtual_update` for `boolean:N`/`number:N` and
+  `componentsPayload` is public (`shellyDevice.ts`, both for the virtual
+  thermostat). Do not refactor or "improve" this layer. Since 2.7.0
   the layer takes host and port separately (`ShellyDevice.create`,
   `shellyFetch`, `setHost`; port 443 = https/wss); the plugin keeps addresses
   as `host` or `host:port` (Range Extender, issue #5) in config and
   devices.json and splits them in `platform.ts` (`splitAddress`/`addressOf`).
+- `src/virtualThermostat.ts` — the opt-in virtual thermostat (#32): a
+  `ShellyComponent` subclass (`virtualthermostat:200`) added to the device when
+  its entry has a complete `virtualThermostat`. Always an accessory of its own
+  (own seed), so adding it never rotates the device's other accessories; it is
+  added even when its components are missing, so a script being reinstalled
+  does not rotate it. Config refs are the component's role, else its key.
+  devices.json lists `virtualComponents`, never the thermostat: `view.js` adds
+  its row from the config. Not hardware-confirmed yet.
+- Component updates are emitted BEFORE the component stores the value: a
+  `convert` that reads a sibling property needs `settled: true` (energy,
+  `ret_aenergy` is included in `aenergy`) or the new value passed in (#31).
 - `src/*.ts` (top level) — the plugin proper: `platform.ts` (lifecycle),
   `shellyAccessory.ts` (device→Matter mapping), `deviceConfig.ts` (config model).
 - `homebridge-ui/` — custom settings UI (`@homebridge/plugin-ui-utils`).
@@ -433,6 +447,9 @@ device table. devices.json records per-channel `kinds` for the UI.
   `fixtures/regressions.mjs` holds one-off bugs (socket stop crash, hostname-only
   entries vs mDNS sightings, changes before updates are attached, negative power,
   Gen 1 by hostname);
+  `fixtures/virtual-thermostat.mjs` runs the virtual thermostat (#32) through
+  the real platform on a fake device over HTTP/WebSocket
+  (`fixtures/rig/fake-virtual.mjs` + `thermostat-controller.mjs` do the same in the rig);
   `fixtures/port-loopback.mjs` runs the protocol layer against a fake Gen 2
   device on a non-default port over real HTTP/WebSocket (Range Extender);
   `fixtures/deferred-rotation.mjs` runs a real platform instance against a
