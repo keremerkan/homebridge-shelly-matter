@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.12.0-beta.2] - 2026-12-31
+## [0.12.0-beta.2] - 2027-01-01
 
 ### Changed
 
@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The "Network interface" setting did not work with an interface name such as `eth0`: devices were not discovered. A name or an IP address can be used, and an unknown one is reported in the log.
+- "Scan network" ignored the "Network interface" setting, so it found nothing when the Shellys are on another network of the Homebridge host, such as a VLAN ([#32](https://github.com/keremerkan/homebridge-shelly-matter/issues/32)).
 - Shelly Smoke (Gen 1): the alarm is read the same way from the device's status and its live updates.
 - Color lights: after a light was set to white, a command that only changes the saturation turned it red instead of the color it had before.
 - RGBW lights: a color picked right after the Shelly reported a white color temperature could briefly be shown as white.

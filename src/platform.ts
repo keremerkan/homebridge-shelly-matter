@@ -11,7 +11,7 @@ import { AnsiLogger, LogLevel, TimestampFormat } from './shelly/utils/logger.js'
 import { clampOnRelayEnabled, configForDevice, deviceConfigs, deviceHidden, isSplittableKind, METER_TOTAL_KIND, meterConfig, virtualThermostatConfig } from './deviceConfig.js';
 import { BluDevice, bluDevicesOf } from './blu.js';
 import { listVirtualComponents, VIRTUAL_THERMOSTAT_ID, type VirtualComponentInfo, VirtualThermostat } from './virtualThermostat.js';
-import { DATA_DIR, DEVICES_FILE, FORGET_FILE, MIN_HOMEBRIDGE, PLATFORM_NAME, PLUGIN_NAME, SHELLY_ID_PATTERN, UNOFFICIAL_FIRMWARE_PORT } from './settings.js';
+import { DATA_DIR, DEVICES_FILE, FORGET_FILE, interfaceNameOf, MIN_HOMEBRIDGE, PLATFORM_NAME, PLUGIN_NAME, SHELLY_ID_PATTERN, UNOFFICIAL_FIRMWARE_PORT } from './settings.js';
 import { accessorySignatures, attachComponentUpdates, buildShellyAccessories, cachedAccessoryDeviceId, cachedGenerationOf, expectedShellsFromCache, mappedComponents, pushCurrentState, uuidsOf } from './shellyAccessory.js';
 import type { DiscoveredDevice } from './shelly/mdnsScanner.js';
 import { Shelly } from './shelly/shelly.js';
@@ -95,12 +95,6 @@ function splitAddress(address: string): { host: string; port: number } {
 
 function addressOf(device: { host: string; port: number }): string {
   return device.port === 80 ? device.host : `${device.host}:${device.port}`;
-}
-
-/** The configured network interface: a name, or one of its addresses. */
-function interfaceNameOf(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value === '') return undefined;
-  return Object.entries(networkInterfaces()).find(([, entries]) => entries?.some(({ address }) => address === value))?.[0] ?? value;
 }
 
 /** The first external IPv4 address of the given interface, or of the first interface that has one. */

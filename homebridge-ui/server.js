@@ -1,10 +1,11 @@
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { HomebridgePluginUiServer } from '@homebridge/plugin-ui-utils';
 
-import { DATA_DIR, DEVICES_FILE, FORGET_FILE, isShellyDiscovery, PLATFORM_NAME } from '../dist/settings.js';
+import { DATA_DIR, DEVICES_FILE, FORGET_FILE, interfaceNameOf, isShellyDiscovery, PLATFORM_NAME } from '../dist/settings.js';
 import { MdnsScanner } from '../dist/shelly/mdnsScanner.js';
 import { applyView, deviceView } from './view.js';
 
@@ -28,7 +29,7 @@ class ShellyMatterUiServer extends HomebridgePluginUiServer {
   constructor() {
     super();
     this.onRequest('/devices', () => this.knownDevices());
-    this.onRequest('/scan', () => this.scan());
+    this.onRequest('/scan', ({ interfaceName } = {}) => this.scan(interfaceNameOf(interfaceName)));
     this.onRequest('/forget', ({ id } = {}) => this.forget(id));
     this.onRequest('/fabrics', () => this.fabrics());
     this.onRequest('/device-view', (payload) => deviceView(payload));
@@ -128,7 +129,9 @@ class ShellyMatterUiServer extends HomebridgePluginUiServer {
    * devices with their configured name and switch channel count over HTTP.
    * Password-protected or unreachable devices stay unenriched (channels null).
    */
-  async scan() {
+  async scan(interfaceName) {
+    const interfaces = networkInterfaces();
+    if (interfaceName && !interfaces[interfaceName]) throw new Error(`network interface "${interfaceName}" not found. Available: ${Object.keys(interfaces).join(', ')}`);
     const found = new Map();
     const seen = new Set();
     for (const device of await this.knownDevices()) found.set(device.id, device);
@@ -138,7 +141,7 @@ class ShellyMatterUiServer extends HomebridgePluginUiServer {
       seen.add(device.id);
       found.set(device.id, { ...found.get(device.id), ...device });
     });
-    scanner.start();
+    scanner.start(0, 0, interfaceName, 'udp4');
     // start() sends its first query possibly before the socket is bound and
     // only re-queries after 60s; re-fire every second so a short scan works.
     const requery = setInterval(() => scanner.sendQuery(), 1000);

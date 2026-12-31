@@ -1,3 +1,5 @@
+import { networkInterfaces } from 'node:os';
+
 export const PLATFORM_NAME = 'ShellyMatter';
 export const PLUGIN_NAME = 'homebridge-shelly-matter';
 
@@ -24,3 +26,9 @@ export const SHELLY_ID_PATTERN = /^shelly[a-z0-9]*-[0-9a-f]{6,}$/i;
 export const UNOFFICIAL_FIRMWARE_PORT = 9000;
 /** Whether an mDNS sighting is a Shelly this plugin will talk to. */
 export const isShellyDiscovery = ({ id, port }: { id: string; port?: number }): boolean => SHELLY_ID_PATTERN.test(id) && port !== UNOFFICIAL_FIRMWARE_PORT;
+
+/** The configured network interface: a name, or one of its addresses. */
+export function interfaceNameOf(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value === '') return undefined;
+  return Object.entries(networkInterfaces()).find(([, entries]) => entries?.some(({ address }) => address === value))?.[0] ?? value;
+}

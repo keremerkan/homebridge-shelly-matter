@@ -304,7 +304,7 @@
       button.disabled = true;
       status.textContent = 'Scanning for Shelly devices (a few seconds)...';
       try {
-        devices = await homebridge.request('/scan');
+        devices = await homebridge.request('/scan', { interfaceName: config.interfaceName });
         await showDevices('found');
       } catch (error) {
         status.textContent = `Scan failed: ${error.message}`;
