@@ -50,7 +50,13 @@ No HAP accessories are published; the plugin runs best in a child bridge with
   socket stopped while connecting emits 'error' later, which crashed the process);
   `onUpdate` emits `virtual_update` for `boolean:N`/`number:N` and
   `componentsPayload` is public (`shellyDevice.ts`, both for the virtual
-  thermostat). Do not refactor or "improve" this layer. Since 2.7.0
+  thermostat); commands report their outcome (0.12.0-beta.3): `shellyCommand` in
+  `shellyFetch.ts` rejects on an RPC error (Gen 2+ answers those with HTTP 200),
+  an HTTP error, a wrong password or no answer within 5 s (null cannot tell: it
+  is also what many commands answer on success), and `shellyComponent.ts` sends
+  its commands with `this.send` and offers `commandResult()`; `wsClient.ts` tries
+  a login once per connection (`loginSent`) and keeps it out of the log, as does
+  `udpServer.ts`. Do not refactor or "improve" this layer. Since 2.7.0
   the layer takes host and port separately (`ShellyDevice.create`,
   `shellyFetch`, `setHost`; port 443 = https/wss); the plugin keeps addresses
   as `host` or `host:port` (Range Extender, issue #5) in config and
@@ -325,7 +331,7 @@ device table. devices.json records per-channel `kinds` for the UI.
   gateway) and marks it unreachable AT ONCE on failure; `watchByProbing`
   probes devices without a WebSocket (UDP, Gen 1; not sleeping) every 30 s
   (failure starts the grace, answer ends it); `watchRecovery` probes every
-  unreachable device every 30 s until it answers - REQUIRED: a device marked
+  unreachable device every 10 s until it answers - REQUIRED: a device marked
   by a command probe while its WebSocket stayed up sends nothing on its own
   (ping replies are not events), so without it an idle device stayed "No
   Response" (rig-caught 2026-10-12). A device that turns reachable again is
@@ -362,6 +368,23 @@ device table. devices.json records per-channel `kinds` for the UI.
   write is accepted, so a throw cannot reject it and only logs "Unhandled
   [failure] Error in reactor" - they use the non-throwing `lookup` (rig-checked
   2026-10-10). Never throw in a deferred callback (color `send`).
+- **Command results** (0.12.0-beta.3; Homebridge Certified asks for it): on/off,
+  level and cover handlers AWAIT the Shelly (`commandResult()`), so a refused or
+  unanswered command fails and Matter keeps the old state; no optimistic push.
+  Thermostats and colors are already accepted by Matter at that point: `orRestore`
+  -> `platform.commandFailed` logs the reason and pushes the real state back.
+  Apple Home (iOS 27.3, 2027-01-01) ignores `reachable` on open screens: the hub
+  acknowledged the report (debug log) 0.5 s before AND after the command failure,
+  yet the iPhone flashed No Response then Off and the iPad never showed it. Do not
+  juggle the order of the two; it was tried and removed.
+  Colors stay deferred (one Set per hue+saturation command). Homebridge runs
+  commands of ONE invoke request in sequence, separate requests in parallel.
+  `fixtures/command-results.mjs`; `fixtures/rig/command-rig.sh <homebridge> <n>`
+  runs it with a real controller (status report before a slow HTTP answer).
+- **Unknown alarms**: Matter has no "unknown" for smoke/CO/leak/contact, only all
+  clear, so an accessory whose alarm the device has not reported is unreachable
+  (`alarmsKnown` -> `platform.setAlarmsKnown`), independent of the device's own
+  reachability. A gas `alarm_state` outside none/mild/heavy/test counts as unknown.
   `fixtures/reachability.mjs` covers it (fixture file hosts emit
   `offline` at startup because their WebSocket fails - the suite resets that).
 - **Dimmer level commands** (#24): Homebridge runs `moveToLevelWithOnOff`'s

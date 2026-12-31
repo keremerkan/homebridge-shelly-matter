@@ -2,7 +2,7 @@ import EventEmitter from 'node:events';
 
 import { ShellyComponent } from './shelly/shellyComponent.js';
 import type { ShellyDevice } from './shelly/shellyDevice.js';
-import { shellyFetch } from './shelly/shellyFetch.js';
+import { shellyCommand } from './shelly/shellyFetch.js';
 import type { ShellyDataType } from './shelly/shellyTypes.js';
 
 /** The BLU TRV's setpoint range (°C); its minimum is the frost protection a Matter "Off" maps to. */
@@ -85,11 +85,11 @@ export class BluDevice extends EventEmitter {
     else this.components.set(target.id, new ShellyComponent(this as unknown as ShellyDevice, target.id, target.name, { [target.property]: converted }));
   }
 
-  /** Sets the TRV's target temperature through the gateway. */
-  setTrvTarget(celsius: number): void {
+  /** Sets the TRV's target temperature through the gateway; rejects when that failed. The gateway answers after it talked to the TRV, which can take a while. */
+  async setTrvTarget(celsius: number): Promise<void> {
     if (this.trvId === undefined) return;
     const target_C = Math.min(TRV_MAX_C, Math.max(TRV_MIN_C, Math.round(celsius * 10) / 10));
-    void shellyFetch(this.gateway.shelly, this.gateway.log, this.gateway.host, this.gateway.port, 'BluTrv.Call', { id: this.trvId, method: 'Trv.SetTarget', params: { id: 0, target_C } });
+    await shellyCommand(this.gateway, 'BluTrv.Call', { id: this.trvId, method: 'Trv.SetTarget', params: { id: 0, target_C } }, 20_000);
   }
 }
 

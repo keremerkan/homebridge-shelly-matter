@@ -115,10 +115,15 @@ export async function shellyFetch(
   port: number,
   service: string,
   params: Record<string, string | number | boolean | object> = {},
+  outcome?: CommandOutcome,
 ): Promise<ShellyData | null> {
   // Fetch device data from cache file if host is a json file
   if (host.endsWith('.json')) {
     log.debug(`Fetching device payloads from file ${host}: service ${service} params ${JSON.stringify(params)}`);
+    if (outcome) {
+      outcome.error = undefined; // local change: a file has nothing to refuse
+      return null;
+    }
     try {
       let data = await fs.readFile(host, 'utf8');
       const deviceData = JSON.parse(data);
@@ -151,7 +156,7 @@ export async function shellyFetch(
   const fetchTimeout = setTimeout(() => {
     controller.abort();
     log.debug(`***Aborting fetch device ${host}: service ${service} params ${JSON.stringify(params)}`);
-  }, 20000);
+  }, outcome?.timeoutMs ?? 20000);
 
   const gen = /^[^A-Z]*$/.test(service) ? 1 : 2;
   const protocol = port === 443 ? 'https' : 'http';
@@ -208,6 +213,7 @@ export async function shellyFetch(
         if (response.ok) {
           const data = await response.json();
           clearTimeout(fetchTimeout);
+          if (outcome) outcome.error = rpcError(gen, data);
           const reponse = gen === 1 ? data : (data as ShellyData).result;
           // console.log(`${GREY}Response from shelly gen ${CYAN}${gen}${GREY} host ${CYAN}${host}${GREY} service ${CYAN}${service}${GREY}:${RESET}`, reponse);
           return reponse as ShellyData;
@@ -218,10 +224,12 @@ export async function shellyFetch(
           ` ${response.status} (${response.statusText})`,
       );
       clearTimeout(fetchTimeout);
+      if (outcome) outcome.error = response.status === 401 ? 'wrong or missing password' : `HTTP ${response.status}`;
       return null;
     }
     const data = await response.json();
     clearTimeout(fetchTimeout);
+    if (outcome) outcome.error = rpcError(gen, data);
     const reponse = gen === 1 ? data : (data as ShellyData).result;
     // console.log(`${GREY}Response from shelly gen ${CYAN}${gen}${GREY} host ${CYAN}${host}${GREY} service ${CYAN}${service}${GREY}:${RESET}`, reponse);
     return reponse as ShellyData;
@@ -230,6 +238,31 @@ export async function shellyFetch(
     clearTimeout(fetchTimeout);
     return null;
   }
+}
+
+/** local change: how a command went. shellyFetch answers null for a failure, but null is also what many commands answer when they succeed. */
+interface CommandOutcome {
+  /** Why it failed; undefined once the device accepted it. */
+  error: string | undefined;
+  timeoutMs: number;
+}
+
+/** local change: a Gen 2+ device refuses a command with an error in an HTTP 200 answer. */
+function rpcError(gen: number, data: unknown): string | undefined {
+  const error = gen === 1 ? undefined : (data as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+  return error ? `${String(error.message ?? 'refused')} (${String(error.code ?? 'no code')})` : undefined;
+}
+
+/** local change: sends a command; rejects when the device refused it or did not answer in time. */
+export async function shellyCommand(
+  device: { shelly: Shelly; log: AnsiLogger; host: string; port: number },
+  service: string,
+  params: Record<string, string | number | boolean | object>,
+  timeoutMs = 5000,
+): Promise<void> {
+  const outcome: CommandOutcome = { error: 'no answer', timeoutMs };
+  await shellyFetch(device.shelly, device.log, device.host, device.port, service, params, outcome);
+  if (outcome.error !== undefined) throw new Error(outcome.error);
 }
 
 /** local change: after a 401 the options carry the Authorization header (Basic = the password, base64-encoded) - keep it out of the log. */

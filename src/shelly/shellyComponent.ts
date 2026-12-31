@@ -27,7 +27,7 @@ import { BLUE, CYAN, db, debugStringify, er, GREEN, GREY, YELLOW } from './utils
 import { deepEqual, isValidArray, isValidNumber, isValidObject } from './utils/index.js';
 
 import type { ShellyDevice } from './shellyDevice.js';
-import { shellyFetch } from './shellyFetch.js';
+import { shellyCommand, shellyFetch } from './shellyFetch.js';
 import { ShellyProperty } from './shellyProperty.js';
 import type { ShellyData, ShellyDataType, ShellyEvent } from './shellyTypes.js';
 
@@ -810,18 +810,18 @@ export class ShellyComponent extends EventEmitter<ShellyComponentEvents> {
     // Extend the ShellyComponent class prototype to include the Switch Relay Light methods dynamically
     if (isSwitchComponent(this) || isLightComponent(this)) {
       this.On = function (): void {
-        if (device.gen === 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { turn: 'on' });
-        if (device.gen !== 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.Set`, { id: this.index, on: true });
+        if (device.gen === 1) this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { turn: 'on' });
+        if (device.gen !== 1) this.send(`${this.name}.Set`, { id: this.index, on: true });
       };
 
       this.Off = function (): void {
-        if (device.gen === 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { turn: 'off' });
-        if (device.gen !== 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.Set`, { id: this.index, on: false });
+        if (device.gen === 1) this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { turn: 'off' });
+        if (device.gen !== 1) this.send(`${this.name}.Set`, { id: this.index, on: false });
       };
 
       this.Toggle = function (): void {
-        if (device.gen === 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { turn: 'toggle' });
-        if (device.gen !== 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.Toggle`, { id: this.index });
+        if (device.gen === 1) this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { turn: 'toggle' });
+        if (device.gen !== 1) this.send(`${this.name}.Toggle`, { id: this.index });
       };
     }
 
@@ -831,10 +831,10 @@ export class ShellyComponent extends EventEmitter<ShellyComponentEvents> {
         if (!this.hasProperty('brightness')) return;
         const adjustedLevel = Math.min(Math.max(Math.round(level), 0), 100);
         if (device.gen === 1 && this.hasProperty('brightness'))
-          void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { brightness: adjustedLevel });
+          this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { brightness: adjustedLevel });
         if (device.gen === 1 && this.hasProperty('gain'))
-          void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { gain: adjustedLevel });
-        if (device.gen !== 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.Set`, { id: this.index, brightness: adjustedLevel });
+          this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { gain: adjustedLevel });
+        if (device.gen !== 1) this.send(`${this.name}.Set`, { id: this.index, brightness: adjustedLevel });
       };
 
       this.ColorRGB = function (red: number, green: number, blue: number): void {
@@ -845,7 +845,7 @@ export class ShellyComponent extends EventEmitter<ShellyComponentEvents> {
         if (this.hasProperty('red') && this.hasProperty('green') && this.hasProperty('blue')) {
           // SHCB-1
           if (device.gen === 1 && this.hasProperty('mode'))
-            void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, {
+            this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, {
               red: normalizedRed,
               green: normalizedGreen,
               blue: normalizedBlue,
@@ -853,13 +853,13 @@ export class ShellyComponent extends EventEmitter<ShellyComponentEvents> {
             });
           // SHBDUO-1
           if (device.gen === 1 && !this.hasProperty('mode'))
-            void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, {
+            this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, {
               red: normalizedRed,
               green: normalizedGreen,
               blue: normalizedBlue,
             });
           if (device.gen !== 1)
-            void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.Set`, {
+            this.send(`${this.name}.Set`, {
               id: this.index,
               red: normalizedRed,
               green: normalizedGreen,
@@ -868,13 +868,13 @@ export class ShellyComponent extends EventEmitter<ShellyComponentEvents> {
         }
         if (this.hasProperty('rgb') && isValidArray(this.getValue('rgb'), 3, 3)) {
           if (device.gen === 1)
-            void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, {
+            this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, {
               red: normalizedRed,
               green: normalizedGreen,
               blue: normalizedBlue,
             });
           if (device.gen !== 1)
-            void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.Set`, { id: this.index, rgb: [normalizedRed, normalizedGreen, normalizedBlue] });
+            this.send(`${this.name}.Set`, { id: this.index, rgb: [normalizedRed, normalizedGreen, normalizedBlue] });
         }
       };
 
@@ -882,13 +882,13 @@ export class ShellyComponent extends EventEmitter<ShellyComponentEvents> {
         if (isValidNumber(temperature, 2700, 6500)) {
           // SHCB-1
           if (device.gen === 1 && this.hasProperty('temp') && this.hasProperty('mode'))
-            void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { temp: temperature, mode: 'white' });
+            this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { temp: temperature, mode: 'white' });
           // SHBDUO-1
           if (device.gen === 1 && this.hasProperty('temp') && !this.hasProperty('mode'))
-            void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { temp: temperature });
+            this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { temp: temperature });
           // shellyprorgbwwpm
           if (device.gen !== 1 && this.hasProperty('ct'))
-            void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.Set`, { id: this.index, ct: temperature });
+            this.send(`${this.name}.Set`, { id: this.index, ct: temperature });
         }
       };
     }
@@ -896,34 +896,49 @@ export class ShellyComponent extends EventEmitter<ShellyComponentEvents> {
     // Extend the ShellyComponent class prototype to include the Cover methods dynamically
     if (isCoverComponent(this)) {
       this.Open = function (): void {
-        if (device.gen === 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { go: 'open' });
-        if (device.gen !== 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.Open`, { id: this.index });
+        if (device.gen === 1) this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { go: 'open' });
+        if (device.gen !== 1) this.send(`${this.name}.Open`, { id: this.index });
       };
 
       this.Close = function (): void {
-        if (device.gen === 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { go: 'close' });
-        if (device.gen !== 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.Close`, { id: this.index });
+        if (device.gen === 1) this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { go: 'close' });
+        if (device.gen !== 1) this.send(`${this.name}.Close`, { id: this.index });
       };
 
       this.Stop = function (): void {
-        if (device.gen === 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { go: 'stop' });
-        if (device.gen !== 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.Stop`, { id: this.index });
+        if (device.gen === 1) this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { go: 'stop' });
+        if (device.gen !== 1) this.send(`${this.name}.Stop`, { id: this.index });
       };
 
       this.GoToPosition = function (pos: number): void {
         const normalizedPos = Math.min(Math.max(Math.round(pos), 0), 100);
         if (device.gen === 1)
-          void shellyFetch(device.shelly, device.log, device.host, device.port, `${id.slice(0, id.indexOf(':'))}/${this.index}`, { go: 'to_pos', roller_pos: normalizedPos });
-        if (device.gen !== 1) void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.GoToPosition`, { id: this.index, pos: normalizedPos });
+          this.send(`${id.slice(0, id.indexOf(':'))}/${this.index}`, { go: 'to_pos', roller_pos: normalizedPos });
+        if (device.gen !== 1) this.send(`${this.name}.GoToPosition`, { id: this.index, pos: normalizedPos });
       };
 
       this.GoToSlatPosition = function (pos: number): void {
         // Slats are supported only on gen 2+ covers with slat control enabled (the status then reports the slat_pos property)
         if (device.gen === 1 || !this.hasProperty('slat_pos')) return;
         const normalizedPos = Math.min(Math.max(Math.round(pos), 0), 100);
-        void shellyFetch(device.shelly, device.log, device.host, device.port, `${this.name}.GoToPosition`, { id: this.index, slat_pos: normalizedPos });
+        this.send(`${this.name}.GoToPosition`, { id: this.index, slat_pos: normalizedPos });
       };
     }
+  }
+
+  /** local change: the commands sent since the last commandResult(). */
+  private sent: Promise<void>[] = [];
+
+  /** local change: sends a command and keeps its outcome for commandResult(). */
+  private send(service: string, params: Record<string, string | number | boolean | object>): void {
+    const command = shellyCommand(this.device, service, params);
+    command.catch(() => undefined); // reported by commandResult()
+    this.sent.push(command);
+  }
+
+  /** local change: the outcome of the commands just sent; rejects when the device refused one or did not answer. */
+  async commandResult(): Promise<void> {
+    await Promise.all(this.sent.splice(0));
   }
 
   /**

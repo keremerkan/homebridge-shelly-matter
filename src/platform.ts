@@ -12,7 +12,7 @@ import { clampOnRelayEnabled, configForDevice, deviceConfigs, deviceHidden, isSp
 import { BluDevice, bluDevicesOf } from './blu.js';
 import { listVirtualComponents, VIRTUAL_THERMOSTAT_ID, type VirtualComponentInfo, VirtualThermostat } from './virtualThermostat.js';
 import { DATA_DIR, DEVICES_FILE, FORGET_FILE, interfaceNameOf, MIN_HOMEBRIDGE, PLATFORM_NAME, PLUGIN_NAME, SHELLY_ID_PATTERN, UNOFFICIAL_FIRMWARE_PORT } from './settings.js';
-import { accessorySignatures, attachComponentUpdates, buildShellyAccessories, cachedAccessoryDeviceId, cachedGenerationOf, expectedShellsFromCache, mappedComponents, pushCurrentState, uuidsOf } from './shellyAccessory.js';
+import { accessorySignatures, alarmsKnown, attachComponentUpdates, buildShellyAccessories, cachedAccessoryDeviceId, cachedGenerationOf, expectedShellsFromCache, mappedComponents, pushCurrentState, uuidsOf } from './shellyAccessory.js';
 import type { DiscoveredDevice } from './shelly/mdnsScanner.js';
 import { Shelly } from './shelly/shelly.js';
 import { shellyFetch } from './shelly/shellyFetch.js';
@@ -64,6 +64,8 @@ const ATTACH_SETTLE_MS = 1000;
 const OFFLINE_GRACE_MS = 90_000;
 /** How often a device without a WebSocket (RPC over UDP, Gen 1) is probed for reachability. */
 const PROBE_INTERVAL_MS = 30_000;
+/** An unreachable device is probed more often: someone may be waiting for it to come back. */
+const RECOVERY_INTERVAL_MS = 10_000;
 /** A probe is a GET /shelly (no password needed, tiny); no answer within this means unreachable. */
 const PROBE_TIMEOUT_MS = 5_000;
 /** How long a registration keeps waiting for the Matter server to come up. */
@@ -118,6 +120,8 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
   private readonly bluDevices = new Map<string, BluDevice>();
   /** Devices whose accessories are shown unreachable, and the grace timers that lead there. */
   private readonly unreachable = new Set<string>();
+  /** Accessories (uuid) with an alarm whose state the device has not told: "No Response" instead of "all clear". */
+  private readonly alarmsUnknown = new Set<string>();
   private readonly offlineTimers = new Map<string, NodeJS.Timeout>();
   /** OFFLINE_GRACE_MS (a field so tests can shorten it). */
   offlineGraceMs = OFFLINE_GRACE_MS;
@@ -576,10 +580,32 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
     }
     if (reachable) this.log.info(`Shelly ${deviceId} is reachable again.`);
     else this.log.warn(`Shelly ${deviceId} is unreachable - Home shows it as "No Response" until it is back.`);
-    for (const uuid of this.uuidsByDevice.get(deviceId) ?? []) {
-      this.matter.updateAccessoryState(uuid, 'bridgedDeviceBasicInformation', { reachable })
-        .catch((error: unknown) => this.log.debug(`Could not update the reachability of ${uuid}: ${getErrorMessage(error)}`));
+    for (const uuid of this.uuidsByDevice.get(deviceId) ?? []) this.publishReachable(deviceId, uuid);
+  }
+
+  private publishReachable(deviceId: string, uuid: string): void {
+    const reachable = !this.unreachable.has(deviceId) && !this.alarmsUnknown.has(uuid);
+    this.matter.updateAccessoryState(uuid, 'bridgedDeviceBasicInformation', { reachable })
+      .catch((error: unknown) => this.log.debug(`Could not update the reachability of ${uuid}: ${getErrorMessage(error)}`));
+  }
+
+  /** An accessory whose alarm state is not known is not shown as "all clear". */
+  setAlarmsKnown(deviceId: string, uuid: string, known: boolean): void {
+    if (known !== this.alarmsUnknown.has(uuid)) return;
+    if (known) this.alarmsUnknown.delete(uuid);
+    else {
+      this.alarmsUnknown.add(uuid);
+      this.log.warn(`Shelly ${deviceId} does not report the state of its alarm - Home shows it as "No Response" until it does.`);
     }
+    this.publishReachable(deviceId, uuid);
+  }
+
+  /** A change Matter had already accepted did not reach the device: Home gets the real state back. */
+  commandFailed(deviceId: string, action: string, error: unknown): void {
+    this.log.warn(`Shelly ${deviceId} did not ${action}: ${getErrorMessage(error)}. Home shows its real state again.`);
+    const device = this.shelly?.getDevice(deviceId) ?? this.bluDevices.get(deviceId)?.gateway;
+    if (device) this.pushStateOf(device);
+    this.refreshState(deviceId);
   }
 
   /** A command just failed because the device is not connected: unreachable now, no grace. */
@@ -697,7 +723,7 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       void this.connectByIp(device).then(() => this.probeOnce(device, (reachable) => {
         if (reachable) for (const id of this.idsBehind(device)) this.setReachable(id, true);
       }));
-    }, this.probeIntervalMs);
+    }, Math.min(this.probeIntervalMs, RECOVERY_INTERVAL_MS));
     this.recoveryTimers.set(deviceId, timer);
   }
 
@@ -1134,6 +1160,8 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
         if (!(await this.registerVerified(accessory))) continue;
         settled = true;
       }
+      // Homebridge registers every accessory as reachable: an unknown alarm must not read as all clear until the updates are attached.
+      this.setAlarmsKnown(device.id, attach.UUID, alarmsKnown(device, attach));
       this.pendingUpdateAttach.push({ device, accessory: attach });
     }
     // Persist the identity generation (so rotations survive a lost accessory

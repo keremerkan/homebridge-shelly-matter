@@ -1,7 +1,7 @@
 import { VIRTUAL_THERMOSTAT_INDEX, type VirtualThermostatConfig } from './deviceConfig.js';
 import type { ShellyDevice } from './shelly/shellyDevice.js';
 import { ShellyComponent } from './shelly/shellyComponent.js';
-import { shellyFetch } from './shelly/shellyFetch.js';
+import { shellyCommand } from './shelly/shellyFetch.js';
 import type { ShellyData, ShellyDataType } from './shelly/shellyTypes.js';
 import { isValidNumber, isValidObject } from './shelly/utils/index.js';
 
@@ -115,30 +115,35 @@ export class VirtualThermostat extends ShellyComponent {
     return ROLE_NAMES.filter((role) => this.config[role] !== undefined && !this.keys.has(role)).map((role) => `${role} component "${this.config[role]}" not found`);
   }
 
-  setTarget(celsius: number): void {
+  /** Rejects when the device did not take it. */
+  async setTarget(celsius: number): Promise<void> {
     const value = this.scales.get('target')?.fromCelsius(celsius) ?? celsius;
     if (value === this.lastTarget.value && Date.now() - this.lastTarget.at < REPEAT_MS) return;
     this.lastTarget = { value, at: Date.now() };
-    this.command('target', 'Number.Set', value);
-  }
-
-  /** Returns false when the thermostat has no such mode. */
-  setMode(mode: number): boolean {
-    if (mode !== SYSTEM_MODE_OFF && mode !== SYSTEM_MODE_HEAT && (mode !== SYSTEM_MODE_COOL || this.config.cooling === undefined)) return false;
-    const cooling = mode === SYSTEM_MODE_COOL;
-    // The mode before the power, so it never starts in the wrong one.
-    if (mode !== SYSTEM_MODE_OFF && this.config.cooling !== undefined && this.getValue('cooling') !== cooling) this.command('cooling', 'Boolean.Set', cooling);
-    if (this.getValue('on') !== (mode !== SYSTEM_MODE_OFF)) this.command('power', 'Boolean.Set', mode !== SYSTEM_MODE_OFF);
-    return true;
-  }
-
-  private command(role: Role, method: string, value: ShellyDataType): void {
-    const key = this.keys.get(role);
-    if (key === undefined) {
-      this.device.log.warn(`Shelly ${this.device.id}: the virtual thermostat's ${role} component "${this.config[role]}" was not found - cannot set it.`);
-      return;
+    try {
+      await this.command('target', 'Number.Set', value);
+    } catch (error) {
+      this.lastTarget = { value: Number.NaN, at: 0 }; // not set: trying again is no repeat
+      throw error;
     }
-    void shellyFetch(this.device.shelly, this.device.log, this.device.host, this.device.port, method, { id: Number(key.split(':')[1]), value: value as number | boolean });
+  }
+
+  hasMode(mode: number): boolean {
+    return mode === SYSTEM_MODE_OFF || mode === SYSTEM_MODE_HEAT || (mode === SYSTEM_MODE_COOL && this.config.cooling !== undefined);
+  }
+
+  /** Rejects when the device did not take it. */
+  async setMode(mode: number): Promise<void> {
+    const cooling = mode === SYSTEM_MODE_COOL;
+    // The mode before the power (and only if it was accepted), so it never starts in the wrong one.
+    if (mode !== SYSTEM_MODE_OFF && this.config.cooling !== undefined && this.getValue('cooling') !== cooling) await this.command('cooling', 'Boolean.Set', cooling);
+    if (this.getValue('on') !== (mode !== SYSTEM_MODE_OFF)) await this.command('power', 'Boolean.Set', mode !== SYSTEM_MODE_OFF);
+  }
+
+  private async command(role: Role, method: string, value: ShellyDataType): Promise<void> {
+    const key = this.keys.get(role);
+    if (key === undefined) throw new Error(`its ${role} component "${this.config[role]}" was not found`);
+    await shellyCommand(this.device, method, { id: Number(key.split(':')[1]), value: value as number | boolean });
   }
 
   private componentOf(role: Role): DynamicComponent | undefined {

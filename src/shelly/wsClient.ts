@@ -121,6 +121,8 @@ export class WsClient extends EventEmitter<WsClientEvent> {
   public static logLevel = LogLevel.INFO;
   private wsClient: WebSocket | undefined;
   private _isConnected = false;
+  /** local change: a login went out on this connection and was not accepted yet. */
+  private loginSent = false;
   private _isConnecting = false;
   private id?: string;
   private wsHost;
@@ -321,6 +323,7 @@ export class WsClient extends EventEmitter<WsClientEvent> {
       this.log.info(`WebSocket connection opened with Shelly device ${hk}${this.wsDeviceId}${nf} host ${zb}${this.wsHost}${nf} port ${CYAN}${this.wsPort}${nf}`);
       this._isConnecting = false;
       this._isConnected = true;
+      this.loginSent = false; // local change
       if (this.wsClient?.readyState === WebSocket.OPEN) {
         this.log.debug(`Sending request to Shelly device ${hk}${this.wsDeviceId}${db} host ${zb}${this.wsHost}${db} port ${CYAN}${this.wsPort}${db}`, this.requestFrame);
         this.wsClient?.send(JSON.stringify(this.requestFrame));
@@ -367,6 +370,12 @@ export class WsClient extends EventEmitter<WsClientEvent> {
             this.log.error(`Authentication required for ${response.src} but the password is not set. Exiting...`);
             return;
           }
+          // local change: a refused login is not repeated on this connection (it would be answered with the next 401, without end)
+          if (this.loginSent) {
+            this.log.error(`Shelly device ${response.src} refused the password. Check it in the settings.`);
+            return;
+          }
+          this.loginSent = true;
           this.requestFrameWithAuth.method = this.requestFrame.method;
           this.requestFrameWithAuth.params = this.requestFrame.params;
           const auth: ResponseErrorMessage = JSON.parse(response.error.message);
@@ -374,7 +383,7 @@ export class WsClient extends EventEmitter<WsClientEvent> {
           this.requestFrameWithAuth.auth = createDigestShellyAuth('admin', this.password, auth.nonce, crypto.randomInt(0, 999999999), auth.realm, auth.nc);
           this.log.debug(
             `Sending auth request to Shelly device ${hk}${this.wsDeviceId}${db} host ${zb}${this.wsHost}${db} port ${CYAN}${this.wsPort}${db}`,
-            this.requestFrameWithAuth,
+            { ...this.requestFrameWithAuth, auth: '<redacted>' }, // local change
           );
           this.wsClient?.send(JSON.stringify(this.requestFrameWithAuth));
         } else if (response.result && response.id === this.requestId && response.dst === 'Matterbridge' + this.requestId) {
@@ -382,6 +391,7 @@ export class WsClient extends EventEmitter<WsClientEvent> {
             `Received ${CYAN}Shelly.GetStatus${db} response from ${hk}${this.id}${db} host ${zb}${this.wsHost}${db} port ${CYAN}${this.wsPort}${db}:${rs}\n`,
             response.result,
           );
+          this.loginSent = false; // local change
           this.emit('response', response.result);
         } else if (response.method && (response.method === 'NotifyStatus' || response.method === 'NotifyFullStatus') && response.dst === 'Matterbridge' + this.requestId) {
           this.log.debug(

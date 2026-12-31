@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0-beta.3] - 2027-01-01
+
+### Fixed
+
+- A command the Shelly refuses (for example because of its overtemperature protection, or a wrong password) or does not answer no longer looks done in Apple Home. The plugin now waits for the Shelly's answer: a switch, light or cover keeps its real state and the failure is reported to Home; a thermostat or a light's color goes back to its real value. The reason is in the log.
+- Smoke, gas, leak and door/window sensors are shown as "No Response" while the Shelly does not report their state, instead of as "all clear". An alarm state the plugin does not know is no longer shown as "no gas".
+- A device that lost power is noticed sooner when it is back (checked every 10 seconds instead of 30).
+- With a wrong password, the login was repeated without a pause on an open connection. It is now tried once per connection.
+- Debug logging no longer includes the login data (a hash, not the password itself) sent over WebSocket and UDP.
+
 ## [0.12.0-beta.2] - 2027-01-01
 
 ### Changed

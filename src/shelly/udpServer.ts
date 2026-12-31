@@ -207,7 +207,7 @@ export class UdpServer extends EventEmitter<UdpServerEvents> {
             };
             const authenticatedMessage = Buffer.from(JSON.stringify(authenticatedRequest));
             this.udpServer?.send(authenticatedMessage, pendingRequest.address, pendingRequest.port);
-            this.log.debug(`Resent authenticated UDP RPC request to ${pendingRequest.address}:${pendingRequest.port}: ${debugStringify(authenticatedRequest)}`);
+            this.log.debug(`Resent authenticated UDP RPC request to ${pendingRequest.address}:${pendingRequest.port}: ${debugStringify({ ...authenticatedRequest, auth: '<redacted>' })}`); // local change
             return;
           } else {
             this.log.error(`Authentication required for ${message.src}, but no password was provided.`);

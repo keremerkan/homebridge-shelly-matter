@@ -7,8 +7,8 @@ import { ADDON_INDEX_MIN, type AccessoryType, channelConfig, channelHidden, clam
 import type { ShellyMatterPlatform } from './platform.js';
 import { type BluDevice, TRV_MAX_C, TRV_MIN_C } from './blu.js';
 import { hueSatToRgb, MIREDS_MAX, MIREDS_MIN, miredsFromRgbw, miredsToRgb, miredsToRgbw, type Rgb, rgbToHueSat, rgbToRgbw, rgbToXy, rgbwToRgb, xyToRgb } from './color.js';
-import { isCoverComponent, isLightComponent, isSwitchComponent, type ShellyComponent } from './shelly/shellyComponent.js';
-import { shellyFetch } from './shelly/shellyFetch.js';
+import { isCoverComponent, isLightComponent, isSwitchComponent, type ShellyComponent, type ShellyCoverComponent } from './shelly/shellyComponent.js';
+import { shellyCommand } from './shelly/shellyFetch.js';
 import type { ShellyDevice } from './shelly/shellyDevice.js';
 import type { ShellyData, ShellyDataType } from './shelly/shellyTypes.js';
 import { deepEqual, getErrorMessage, isValidNumber, isValidObject } from './shelly/utils/index.js';
@@ -115,12 +115,12 @@ const knownHueSat = new WeakMap<ShellyComponent, { hue: number; saturation: numb
  * brightness, which leaves an off light off; Level then On would flash the
  * old brightness). Gen 1: `light/0?turn=on&brightness=`, Gen 2+: `<Light|RGB|RGBW>.Set`.
  */
-function turnOnAtLevel(component: ShellyComponent, brightness: number): void {
+function turnOnAtLevel(component: ShellyComponent, brightness: number): Promise<void> {
   const { device } = component;
   const [method, params] = device.gen === 1
     ? [`${component.id.slice(0, component.id.indexOf(':'))}/${component.index}`, { turn: 'on', brightness }]
     : [`${component.name === 'Light' ? 'Light' : component.name.toUpperCase()}.Set`, { id: component.index, on: true, brightness }];
-  void shellyFetch(device.shelly, device.log, device.host, device.port, method, params);
+  return shellyCommand(device, method, params);
 }
 
 /**
@@ -129,12 +129,17 @@ function turnOnAtLevel(component: ShellyComponent, brightness: number): void {
  * sent as its own mix; without it an RGBW color moves its white part to the
  * white channel.
  */
-function setLightColor(component: ShellyComponent, color: Rgb, colorTempWhite?: number): void {
+async function setLightColor(component: ShellyComponent, color: Rgb, colorTempWhite?: number): Promise<void> {
   const { rgb, white } = colorTempWhite !== undefined || component.name !== 'Rgbw' ? { rgb: color, white: colorTempWhite ?? 0 } : rgbToRgbw(color);
   if (colorTempWhite !== undefined) colorTempWrites.set(component, { rgb: JSON.stringify(rgb), white });
   else colorTempWrites.delete(component);
   const params = { id: component.index, rgb, ...(component.name === 'Rgbw' ? { white } : {}) };
-  void shellyFetch(component.device.shelly, component.device.log, component.device.host, component.device.port, `${component.name.toUpperCase()}.Set`, params);
+  try {
+    await shellyCommand(component.device, `${component.name.toUpperCase()}.Set`, params);
+  } catch (error) {
+    colorTempWrites.delete(component); // nothing was written
+    throw error;
+  }
 }
 
 /**
@@ -241,9 +246,12 @@ const smokeFragment = (v: ShellyDataType): ClusterState | undefined => (typeof v
 // the user's choice of smoke or CO alarm (the part token). Shelly reports
 // none/mild/heavy/test; Matter's AlarmState is Normal/Warning/Critical and
 // ExpressedState names the alarm (1 smoke, 2 CO, 4 testing).
-const gasLevel = (v: ShellyDataType): number => (v === 'heavy' ? 2 : v === 'mild' ? 1 : 0);
-const gasAlarmFragment = (mode: GasAlarmMode) => (v: ShellyDataType): ClusterState | undefined =>
-  (typeof v === 'string' ? { [mode === 'co' ? 'coState' : 'smokeState']: gasLevel(v), expressedState: v === 'test' ? 4 : gasLevel(v) ? (mode === 'co' ? 2 : 1) : 0, testInProgress: v === 'test' } : undefined);
+const GAS_LEVELS: Record<string, number> = { none: 0, test: 0, mild: 1, heavy: 2 };
+const gasAlarmFragment = (mode: GasAlarmMode) => (v: ShellyDataType): ClusterState | undefined => {
+  const level = typeof v === 'string' ? GAS_LEVELS[v] : undefined;
+  if (level === undefined) return undefined; // "unknown": not the same as no gas
+  return { [mode === 'co' ? 'coState' : 'smokeState']: level, expressedState: v === 'test' ? 4 : level ? (mode === 'co' ? 2 : 1) : 0, testInProgress: v === 'test' };
+};
 
 /**
  * On Gen 1 EM/3EM the sign of `pf` tells an inductive load from a capacitive
@@ -648,6 +656,15 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
     platform.commandSent(deviceId);
     return component;
   };
+  /**
+   * For a change Matter has already accepted (thermostats, colors), where a
+   * throw no longer refuses it: when the device did not take it, Home gets the
+   * real state back.
+   */
+  const orRestore = (action: string, command: Promise<void>): void => {
+    platform.commandSent(deviceId);
+    command.catch((error: unknown) => platform.commandFailed(deviceId, action, error));
+  };
 
   if (token === 'virtualthermostat') {
     // Like the TRV below: these run on every change and after the write was
@@ -660,8 +677,7 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
       const component = thermostat();
       const current = component?.getValue('target_C');
       if (!component || (isValidNumber(current) && Math.abs(current - celsius) < 0.05)) return;
-      component.setTarget(celsius);
-      platform.commandSent(deviceId);
+      orRestore('set the temperature', component.setTarget(celsius));
     };
     return {
       thermostat: {
@@ -671,7 +687,7 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
           const component = thermostat();
           const current = component?.getValue('mode');
           if (!component || systemMode === current) return;
-          if (component.setMode(systemMode)) platform.commandSent(deviceId);
+          if (component.hasMode(systemMode)) orRestore('set the mode', component.setMode(systemMode));
           // A mode it does not have (Auto; Cool without a cooling component): back to the real one, once the write is through.
           else if (typeof current === 'number') setImmediate(() => void platform.matter.updateAccessoryState(uuid, 'thermostat', { systemMode: current }, partId));
         }) as never,
@@ -702,8 +718,7 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
           const celsius = request.occupiedHeatingSetpoint / 100;
           const current = component && targetOf(component);
           if (component && (current === undefined || Math.abs(current - celsius) >= 0.05)) {
-            (component.device as unknown as BluDevice).setTrvTarget(celsius);
-            platform.commandSent(deviceId);
+            orRestore('set the temperature', (component.device as unknown as BluDevice).setTrvTarget(celsius));
           }
         }) as never,
         systemModeChange: ((request: { systemMode: number }) => {
@@ -713,47 +728,50 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
           const blu = component.device as unknown as BluDevice;
           if (request.systemMode === SYSTEM_MODE_OFF && current > TRV_MIN_C) {
             heatTarget = current;
-            blu.setTrvTarget(TRV_MIN_C);
-            platform.commandSent(deviceId);
+            orRestore('switch off', blu.setTrvTarget(TRV_MIN_C));
           } else if (request.systemMode === SYSTEM_MODE_HEAT && current <= TRV_MIN_C) {
-            blu.setTrvTarget(heatTarget);
-            platform.commandSent(deviceId);
+            orRestore('switch on', blu.setTrvTarget(heatTarget));
           }
         }) as never,
       },
     };
   }
   if (kind === 'cover') {
-    /** The cover to command, with the lift it is asked to go to (none = the end it moves toward, or a stop). */
-    const cover = (action: string, lift?: number) => {
+    /** Commands the cover, with the lift it is asked to go to (none = the end it moves toward, or a stop). */
+    const cover = async (action: string, command: (component: ShellyCoverComponent) => void, lift?: number): Promise<void> => {
       const component = resolve(action);
-      if (!isCoverComponent(component)) return undefined;
+      if (!isCoverComponent(component)) return;
       if (lift === undefined) commandedLift.delete(component);
       else commandedLift.set(component, lift);
-      return component;
+      command(component);
+      try {
+        await component.commandResult();
+      } catch (error) {
+        commandedLift.delete(component);
+        throw error;
+      }
     };
     // The WindowCovering behavior updates Matter state itself after a handler
     // succeeds, so no optimistic push is needed here.
     return {
       windowCovering: {
-        upOrOpen: () => cover('open')?.Open(),
-        downOrClose: () => cover('close')?.Close(),
-        stopMotion: () => cover('stop')?.Stop(),
-        goToLiftPercentage: ({ liftPercent100thsValue: lift }: { liftPercent100thsValue: number }) => cover('position', lift)?.GoToPosition(positionFromLift(lift)),
+        upOrOpen: () => cover('open', (c) => c.Open()),
+        downOrClose: () => cover('close', (c) => c.Close()),
+        stopMotion: () => cover('stop', (c) => c.Stop()),
+        goToLiftPercentage: ({ liftPercent100thsValue: lift }: { liftPercent100thsValue: number }) => cover('position', (c) => c.GoToPosition(positionFromLift(lift)), lift),
       },
     };
   }
 
-  const setOnOff = (on: boolean): void => {
+  const setOnOff = async (on: boolean): Promise<void> => {
     const component = resolve(`switch ${on ? 'on' : 'off'}`);
     if (!isSwitchComponent(component) && !isLightComponent(component)) return;
-    // Fire the RPC and update Matter state optimistically; the device's
-    // status notification reconciles the real state moments later.
+    // Homebridge updates Matter state itself once the handler succeeded.
     if (on) component.On();
     else component.Off();
-    void platform.matter.updateAccessoryState(uuid, 'onOff', { onOff: on }, partId);
+    await component.commandResult();
   };
-  const handlers: Record<string, Record<string, (request?: never) => void>> = {
+  const handlers: Record<string, Record<string, (request?: never) => void | Promise<void>>> = {
     onOff: {
       on: () => setOnOff(true),
       off: () => setOnOff(false),
@@ -765,12 +783,13 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
     // on above the minimum level, off at it) - without calling the onOff
     // handler, so the Shelly is switched here (the Homebridge UI tile turns a
     // light on this way, #24).
-    const setLevel = (request: { level: number }, withOnOff = false): void => {
+    const setLevel = async (request: { level: number }, withOnOff = false): Promise<void> => {
       const component = resolve('dim');
       if (!isLightComponent(component)) return;
       if (!withOnOff) component.Level(brightnessFromLevel(request.level));
       else if (request.level <= 1) component.Off();
-      else turnOnAtLevel(component, brightnessFromLevel(request.level));
+      else return turnOnAtLevel(component, brightnessFromLevel(request.level));
+      await component.commandResult();
     };
     handlers.levelControl = {
       moveToLevel: ((request: { level: number }) => setLevel(request)) as never,
@@ -798,7 +817,7 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
         // The handler already checked the connection.
         const component = platform.shellyComponent(deviceId, componentId);
         if (!isLightComponent(component)) return;
-        setLightColor(component, target.rgb, target.white);
+        orRestore('set the color', setLightColor(component, target.rgb, target.white));
         void platform.matter.updateAccessoryState(uuid, 'colorControl', target.state, partId);
       });
     };
@@ -1350,6 +1369,17 @@ export function pushCurrentState(platform: ShellyMatterPlatform, device: ShellyD
   if (batterySource) pushBattery(platform, accessory, batteryLevel(batterySource));
 }
 
+/** The clusters of alarms and safety sensors: Matter has no "unknown" for them, only all clear or not. */
+const ALARM_CLUSTERS = new Set(['smokeCoAlarm', 'booleanState']);
+
+/** Whether the device has told the state of every alarm of the accessory: at rest they read as "all clear", which nobody measured. */
+export function alarmsKnown(device: ShellyDevice, accessory: MatterAccessory): boolean {
+  return accessoryParts(device, accessory).every(({ component, token }) => {
+    const rows = [...PROPERTY_MAPS[token].values()].filter((row) => ALARM_CLUSTERS.has(row.cluster) && row.property !== 'sensor_state');
+    return rows.length === 0 || rows.some((row) => component.hasProperty(row.property) && row.convert(component.getValue(row.property), component) !== undefined);
+  });
+}
+
 type Gesture = 'singlePress' | 'doublePress' | 'longPress';
 const GEN1_GESTURES: Record<string, Gesture> = { S: 'singlePress', SS: 'doublePress', L: 'longPress' };
 const GEN2_GESTURES: Record<string, Gesture> = { single_push: 'singlePress', double_push: 'doublePress', long_push: 'longPress' };
@@ -1456,6 +1486,14 @@ export function attachComponentUpdates(platform: ShellyMatterPlatform, device: S
     forward(component, PROPERTY_MAPS[token]);
     // A merged meter's updates land on the actuator's endpoint.
     if (meter) forward(meter, PROPERTY_MAPS.meter);
+  }
+
+  const alarms = accessoryParts(device, accessory).filter(({ declared }) => [...ALARM_CLUSTERS].some((cluster) => declared.has(cluster)));
+  if (alarms.length > 0) {
+    const check = (): void => platform.setAlarmsKnown(device.id, accessory.UUID, alarmsKnown(device, accessory));
+    check();
+    // Updates are emitted before the component stores the value.
+    for (const { component } of alarms) component.on('update', () => queueMicrotask(check));
   }
 
   const batterySource = batterySourceOf(device);
