@@ -82,7 +82,10 @@ export class BluDevice extends EventEmitter {
     const converted = target.property === 'contact_open' ? value === true || value === 1 : value;
     const component = this.components.get(target.id);
     if (component) component.setValue(target.property, converted);
-    else this.components.set(target.id, new ShellyComponent(this as unknown as ShellyDevice, target.id, target.name, { [target.property]: converted }));
+    else {
+      this.components.set(target.id, new ShellyComponent(this as unknown as ShellyDevice, target.id, target.name, { [target.property]: converted }));
+      this.emit('first_value');
+    }
   }
 
   /** Sets the TRV's target temperature through the gateway; rejects when that failed. The gateway answers after it talked to the TRV, which can take a while. */

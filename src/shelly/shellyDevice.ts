@@ -838,36 +838,7 @@ export class ShellyDevice extends EventEmitter<ShellyDeviceEvents> {
       }
     }
 
-    // For gen 2+ battery powered devices check if WsServer is enabled and set correctly unless the device enabled rpc over udp.
-    if (device.gen >= 2 && device.sleepMode && !device.udp) {
-      const ws = device.getComponent('ws');
-      if (ws) {
-        if ((ws.getValue('enable') as boolean | undefined) === false) {
-          log.warn(
-            `The Outbound websocket settings is not enabled for device ${dn}${device.name}${wr} id ${hk}${device.id}${wr}. Enable it in the web ui settings to receive updates from the device.`,
-          );
-        }
-        const ipv4 = shelly.ipv4Address;
-        const server = ws.getValue('server') as string | undefined;
-        if (!server?.startsWith('ws://')) {
-          log.warn(
-            `The Outbound websocket settings is not configured correctly for device ${dn}${device.name}${wr} id ${hk}${device.id}${wr}. The address must be ws:// (i.e. ws://${ipv4}:8485). Set it in the web ui settings to receive updates from the device.`,
-          );
-        }
-        if (!server?.endsWith(':8485')) {
-          log.warn(
-            `The Outbound websocket settings is not configured correctly for device ${dn}${device.name}${wr} id ${hk}${device.id}${wr}. The port must be 8485 (i.e. ws://${ipv4}:8485). Set it in the web ui settings to receive updates from the device.`,
-          );
-        }
-        if (!server?.includes(ipv4 ?? '')) {
-          log.warn(
-            `The Outbound websocket settings is not configured correctly for device ${dn}${device.name}${wr} id ${hk}${device.id}${wr}. The ip must be the matterbridge ip (i.e. ws://${ipv4}:8485). Set it in the web ui settings to receive updates from the device.`,
-          );
-        }
-      } else {
-        log.error(`WebSocket server component not found for device ${dn}${device.name}${er} id ${hk}${device.id}${er}.`);
-      }
-    }
+    // local change: no check of the outbound WebSocket of battery devices (its server is never started here); platform.ts points to UDP
 
     // Check if the device has been calibrated
     // v8 ignore else

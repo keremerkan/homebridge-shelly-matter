@@ -95,6 +95,7 @@ interface Response {
 }
 
 interface WsClientEvent {
+  mismatch: [src: string]; // local change
   // oxlint-disable-next-line typescript/no-explicit-any
   response: [response: any];
   // oxlint-disable-next-line typescript/no-explicit-any
@@ -362,6 +363,12 @@ export class WsClient extends EventEmitter<WsClientEvent> {
         // oxlint-disable-next-line typescript/no-base-to-string
         const response = JSON.parse(data.toString());
         this.id = normalizeId(response.src).id;
+        // local change: another Shelly has this address now
+        if (normalizeId(response.src).mac !== normalizeId(this.wsDeviceId).mac) {
+          this.emit('mismatch', response.src);
+          this.wsClient?.close();
+          return;
+        }
 
         // Handle the response error code 401 (auth required)
         if (response.error?.code === 401 && response.id === this.requestId && response.dst === 'Matterbridge' + this.requestId) {

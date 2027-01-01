@@ -57,6 +57,8 @@ export class Shelly extends EventEmitter<ShellyEvents> {
   public wsServer: WsServer;
   public username: string | undefined;
   public password: string | undefined;
+  /** local change: whether the device at an address may be sent the password readably (Gen 1 Basic login). */
+  public allowsBasicLogin: (host: string, port: number) => boolean = () => false;
   public caBundlePath: string;
   public rejectUnauthorized: boolean;
   private _dataPath = '';

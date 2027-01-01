@@ -289,7 +289,8 @@ Which transport for which device:
 
 - **Battery devices (Plus H&T, H&T Gen3, Flood Gen4, Flood S Gen4, Plus Smoke): use UDP.** They
   sleep and cannot hold a WebSocket, so this is the simplest way to receive
-  their reports (not hardware-confirmed yet).
+  their reports (not hardware-confirmed yet). Until it is set up, smoke and leak
+  sensors are shown as "No Response", because an alarm could not reach Apple Home.
 - **Always-connected devices: WebSocket is the better default.** It is
   reliable and ordered, and the plugin notices immediately when a device
   drops. UDP is fire-and-forget (a lost packet is a missed update until the

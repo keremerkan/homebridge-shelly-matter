@@ -644,7 +644,7 @@ function handlersFor(platform: ShellyMatterPlatform, uuid: string, deviceId: str
    */
   const lookup = (action: string): ShellyComponent | undefined => {
     const component = platform.shellyComponent(deviceId, componentId);
-    if (component) return component;
+    if (component && !platform.isOtherDevice(deviceId)) return component;
     platform.log.warn(`Shelly ${deviceId} is not connected - cannot ${action} ${componentId}.`);
     platform.markUnreachable(deviceId);
     return undefined;
@@ -1372,11 +1372,14 @@ export function pushCurrentState(platform: ShellyMatterPlatform, device: ShellyD
 /** The clusters of alarms and safety sensors: Matter has no "unknown" for them, only all clear or not. */
 const ALARM_CLUSTERS = new Set(['smokeCoAlarm', 'booleanState']);
 
-/** Whether the device has told the state of every alarm of the accessory: at rest they read as "all clear", which nobody measured. */
-export function alarmsKnown(device: ShellyDevice, accessory: MatterAccessory): boolean {
+/**
+ * Whether the state of every alarm of the accessory is known: the device has told it and its next report would arrive (`reporting`).
+ * At rest they read as "all clear", which nobody measured.
+ */
+export function alarmsKnown(device: ShellyDevice, accessory: MatterAccessory, reporting: boolean): boolean {
   return accessoryParts(device, accessory).every(({ component, token }) => {
     const rows = [...PROPERTY_MAPS[token].values()].filter((row) => ALARM_CLUSTERS.has(row.cluster) && row.property !== 'sensor_state');
-    return rows.length === 0 || rows.some((row) => component.hasProperty(row.property) && row.convert(component.getValue(row.property), component) !== undefined);
+    return rows.length === 0 || (reporting && rows.some((row) => component.hasProperty(row.property) && row.convert(component.getValue(row.property), component) !== undefined));
   });
 }
 
@@ -1490,7 +1493,7 @@ export function attachComponentUpdates(platform: ShellyMatterPlatform, device: S
 
   const alarms = accessoryParts(device, accessory).filter(({ declared }) => [...ALARM_CLUSTERS].some((cluster) => declared.has(cluster)));
   if (alarms.length > 0) {
-    const check = (): void => platform.setAlarmsKnown(device.id, accessory.UUID, alarmsKnown(device, accessory));
+    const check = (): void => platform.setAlarmsKnown(device.id, accessory.UUID, alarmsKnown(device, accessory, platform.reportsArrive(device)));
     check();
     // Updates are emitted before the component stores the value.
     for (const { component } of alarms) component.on('update', () => queueMicrotask(check));

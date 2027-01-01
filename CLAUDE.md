@@ -381,6 +381,13 @@ device table. devices.json records per-channel `kinds` for the UI.
   commands of ONE invoke request in sequence, separate requests in parallel.
   `fixtures/command-results.mjs`; `fixtures/rig/command-rig.sh <homebridge> <n>`
   runs it with a real controller (status report before a slow HTTP answer).
+- **Review findings** (Homebridge Certified, 0.12.0-beta.3; `fixtures/review-findings.mjs`):
+  a Gen 2+ battery
+  alarm is only "known" while its UDP reports can arrive (`reportsArrive`). A device
+  whose address answers with another MAC (`otherDevice`: WebSocket `mismatch` event,
+  or the `/shelly` probe) gets no commands. A BLU device without values waits for
+  them (`bluWaiting`). Vendored: the `mismatch` check in
+  `wsClient.ts`, and the outbound WebSocket warnings of battery devices removed.
 - **Unknown alarms**: Matter has no "unknown" for smoke/CO/leak/contact, only all
   clear, so an accessory whose alarm the device has not reported is unreachable
   (`alarmsKnown` -> `platform.setAlarmsKnown`), independent of the device's own

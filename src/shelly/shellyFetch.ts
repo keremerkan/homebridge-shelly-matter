@@ -189,6 +189,12 @@ export async function shellyFetch(
         if (shelly.password === undefined || shelly.password === '') log.error(`Device at host ${host} requires authentication but no password has been provided in the config`);
         if (authHeader.startsWith('Basic')) {
           // Gen 1 devices require basic authentication
+          // local change: it sends the password readably, so never for a Gen 2+ request and only to devices the user configured
+          if (gen !== 1 || !shelly.allowsBasicLogin(host, port)) {
+            clearTimeout(fetchTimeout);
+            if (outcome) outcome.error = 'the password was not sent';
+            return null;
+          }
           const authParams = parseBasicAuthenticateHeader(authHeader); // Get nonce and realm
           log.debug(`${GREY}authparams: ${JSON.stringify(authParams)}${RESET}`);
           /* v8 ignore next if */

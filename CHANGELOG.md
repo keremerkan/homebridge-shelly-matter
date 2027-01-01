@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A command the Shelly refuses (for example because of its overtemperature protection, or a wrong password) or does not answer no longer looks done in Apple Home. The plugin now waits for the Shelly's answer: a switch, light or cover keeps its real state and the failure is reported to Home; a thermostat or a light's color goes back to its real value. The reason is in the log.
 - Smoke, gas, leak and door/window sensors are shown as "No Response" while the Shelly does not report their state, instead of as "all clear". An alarm state the plugin does not know is no longer shown as "no gas".
 - A device that lost power is noticed sooner when it is back (checked every 10 seconds instead of 30).
+- Gen 2+ battery smoke and leak sensors (Plus Smoke, Flood Gen4) are shown as "No Response" instead of "all clear" while their reports cannot reach the plugin: they need RPC over UDP, which is off by default. The log now explains how to set it up.
+- A UDP port 8585 that is already in use no longer stops the bridge; it is logged.
+- A BLU device that had no values yet when its gateway connected is set up once its first values arrive.
+- After two Shellys swap addresses, no command goes to the wrong one: the device is shown as "No Response" until it is found at its address again.
 - With a wrong password, the login was repeated without a pause on an open connection. It is now tried once per connection.
 - Debug logging no longer includes the login data (a hash, not the password itself) sent over WebSocket and UDP.
 

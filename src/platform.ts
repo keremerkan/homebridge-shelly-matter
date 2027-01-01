@@ -68,6 +68,8 @@ const PROBE_INTERVAL_MS = 30_000;
 const RECOVERY_INTERVAL_MS = 10_000;
 /** A probe is a GET /shelly (no password needed, tiny); no answer within this means unreachable. */
 const PROBE_TIMEOUT_MS = 5_000;
+/** BLU devices send one reading at a time: how long a new one collects them before it is set up. */
+const BLU_SETTLE_MS = 3_000;
 /** How long a registration keeps waiting for the Matter server to come up. */
 const REGISTER_DEADLINE_MS = 80_000;
 const OPTIONAL_DEVICE_FIELDS = ['generation', 'pendingRotation', 'sleeping', 'transport', 'udpDestination', 'gateway', 'firmware', 'virtualComponents'] as const;
@@ -122,6 +124,16 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
   private readonly unreachable = new Set<string>();
   /** Accessories (uuid) with an alarm whose state the device has not told: "No Response" instead of "all clear". */
   private readonly alarmsUnknown = new Set<string>();
+  /** Where devices must send their UDP reports (`ip:port`), while the plugin listens. */
+  private udpAddress?: string;
+  /** Addresses that asked for the password without being in the settings (logged once each). */
+  private readonly passwordWithheld = new Set<string>();
+  /** Devices that have reported over UDP. */
+  private readonly reported = new Set<string>();
+  /** Devices whose address answers as another Shelly: no command may go there. */
+  private readonly otherDevice = new Set<string>();
+  /** BLU devices with nothing to expose yet, waiting for their first values. */
+  private readonly bluWaiting = new Set<string>();
   private readonly offlineTimers = new Map<string, NodeJS.Timeout>();
   /** OFFLINE_GRACE_MS (a field so tests can shorten it). */
   offlineGraceMs = OFFLINE_GRACE_MS;
@@ -211,6 +223,15 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       logLevel: this.config.debug === true ? LogLevel.DEBUG : LogLevel.INFO,
     });
     this.shelly = new Shelly(this.shellyLog, (this.config.username as string) ?? 'admin', this.config.password as string | undefined);
+    this.shelly.allowsBasicLogin = (host, port) => {
+      const address = addressOf({ host, port });
+      if (this.isConfigured(address)) return true;
+      if (!this.passwordWithheld.has(address)) {
+        this.passwordWithheld.add(address);
+        this.log.warn(`The device at ${address} asks for the password in a readable form, and it is not in the plugin settings, so the password was not sent. If it is your Shelly, open the plugin settings, check that it is listed and save.`);
+      }
+      return false;
+    };
 
     // Shelly devices routinely close idle WebSockets and the client reconnects
     // transparently - connection cycling is routine noise, so the transport
@@ -518,10 +539,24 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
         const other = this.bluDevices.get(blu.id)?.gateway;
         if (other && other.id !== device.id) continue; // paired to two gateways: the first one serves it
         this.bluDevices.set(blu.id, blu);
+        let settle: NodeJS.Timeout | undefined;
+        blu.on('first_value', () => {
+          if (!this.bluWaiting.has(blu.id)) return;
+          clearTimeout(settle);
+          settle = setTimeout(() => {
+            if (!this.stopped) this.enqueue(`Failed to register BLU ${blu.id}`, () => this.registerDevice(blu as unknown as ShellyDevice));
+          }, BLU_SETTLE_MS);
+        });
         this.enqueue(`Failed to register BLU ${blu.id}`, () => this.registerDevice(blu as unknown as ShellyDevice));
       }
       this.watchWebSocket(device);
       this.watchByProbing(device.id);
+      if (!this.reportsArrive(device)) {
+        this.log.warn(
+          `Shelly ${device.id} is a battery device and its reports do not reach the plugin. Turn on "RPC over UDP" in the plugin settings, then on the device's web page `
+          + `set Settings > RPC over UDP to destination ${this.udpAddress ?? '<homebridge-ip>:8585'} and listening port 8585.`,
+        );
+      }
     });
 
     // A CoIoT report from a host without a device object (a sleeping sensor
@@ -545,6 +580,19 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
         this.log.warn('RPC over UDP enabled, but no external IPv4 address was found on this host - devices cannot be matched to it; leaving UDP off.');
       } else {
         this.shelly.ipv4Address = ipv4;
+        this.udpAddress = `${ipv4}:8585`;
+        this.shelly.udpServer.on('error', (error) => {
+          this.log.error(`RPC over UDP does not work: ${getErrorMessage(error)}. If port 8585 is in use, another program on this host listens on it.`);
+          this.udpAddress = undefined;
+          this.checkAlarms();
+        });
+        for (const event of ['udpupdate', 'udpevent'] as const) {
+          this.shelly.udpServer.on(event, (deviceId: string) => {
+            if (this.reported.has(deviceId)) return;
+            this.reported.add(deviceId);
+            this.checkAlarms();
+          });
+        }
         this.shelly.udpServer.start();
         this.log.info(`RPC over UDP enabled - devices configured with destination ${ipv4}:8585 (listening port 8585) report over UDP.`);
       }
@@ -589,13 +637,29 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
       .catch((error: unknown) => this.log.debug(`Could not update the reachability of ${uuid}: ${getErrorMessage(error)}`));
   }
 
+  /** Whether a device's reports can reach the plugin: a Gen 2+ battery device has only UDP for them. */
+  reportsArrive(device: ShellyDevice): boolean {
+    return device.gen < 2 || !device.sleepMode || this.reported.has(device.id) || (this.udpAddress !== undefined && udpDestinationOf(device) === this.udpAddress);
+  }
+
+  private checkAlarms(): void {
+    for (const [deviceId, uuids] of this.uuidsByDevice) {
+      const device = this.shelly?.getDevice(deviceId);
+      if (!device) continue;
+      for (const uuid of uuids) {
+        const accessory = this.matterAccessories.get(uuid);
+        if (accessory) this.setAlarmsKnown(deviceId, uuid, alarmsKnown(device, accessory, this.reportsArrive(device)));
+      }
+    }
+  }
+
   /** An accessory whose alarm state is not known is not shown as "all clear". */
   setAlarmsKnown(deviceId: string, uuid: string, known: boolean): void {
     if (known !== this.alarmsUnknown.has(uuid)) return;
     if (known) this.alarmsUnknown.delete(uuid);
     else {
       this.alarmsUnknown.add(uuid);
-      this.log.warn(`Shelly ${deviceId} does not report the state of its alarm - Home shows it as "No Response" until it does.`);
+      this.log.warn(`Shelly ${deviceId} does not report the state of its alarm to the plugin - Home shows it as "No Response" until it does.`);
     }
     this.publishReachable(deviceId, uuid);
   }
@@ -626,10 +690,16 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
     ws.on('close', () => {
       for (const id of this.idsBehind(device)) this.scheduleUnreachable(id);
     });
-    const alive = (): void => {
+    ws.on('mismatch', (other: string) => {
+      this.foundOtherDevice(device, other);
+      for (const id of this.idsBehind(device)) this.setReachable(id, false);
+    });
+    const alive = (event: string): void => {
+      if (event === 'response') this.otherDevice.delete(device.id); // the WebSocket client checked who answers
+      if (this.otherDevice.has(device.id)) return;
       for (const id of this.idsBehind(device)) this.setReachable(id, true);
     };
-    for (const event of ['open', 'response', 'update', 'event'] as const) ws.on(event, alive);
+    for (const event of ['open', 'response', 'update', 'event'] as const) ws.on(event, () => alive(event));
     // Every (re)connect asks the device for its full status; the protocol
     // layer only notes the answer, so apply it and show it in Home - whatever
     // Home assumed while the device was away is replaced by its real state.
@@ -674,12 +744,31 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
 
   /** Whether the device answers a GET /shelly. HTTPS devices are not probed: a certificate problem would look like an outage. */
   async probe(device: ShellyDevice): Promise<boolean> {
-    if (device.port === 443 || device.host.endsWith('.json')) return true;
+    if (device.port === 443 || device.host.endsWith('.json')) return !this.otherDevice.has(device.id);
     try {
-      return (await fetch(`http://${device.host}:${device.port}/shelly`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })).ok;
+      const response = await fetch(`http://${device.host}:${device.port}/shelly`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+      if (!response.ok) return false;
+      const { mac } = (await response.json()) as { mac?: unknown };
+      if (mac !== undefined && mac !== device.mac) {
+        this.foundOtherDevice(device, String(mac));
+        return false;
+      }
+      this.otherDevice.delete(device.id);
+      return true;
     } catch {
       return false;
     }
+  }
+
+  private foundOtherDevice(device: ShellyDevice, other: string): void {
+    if (this.otherDevice.has(device.id)) return;
+    this.otherDevice.add(device.id);
+    this.log.warn(`Another device (${other}) answers at ${addressOf(device)}, the address of Shelly ${device.id}. No commands are sent there until the address is right again; check it in the plugin settings.`);
+  }
+
+  /** Whether the address of a device (for a BLU device: of its gateway) belongs to another one now. */
+  isOtherDevice(deviceId: string): boolean {
+    return this.otherDevice.has(this.bluDevices.get(deviceId)?.gateway.id ?? deviceId);
   }
 
   /** Probes a device (one probe at a time) and hands the result to `done`. */
@@ -1017,6 +1106,14 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
     return [...this.knownDevices.values()].find((row) => row.host === host);
   }
 
+  /** Whether the user has the device at an address in the settings: by address, or by the id known there. */
+  private isConfigured(address: string): boolean {
+    const ids = new Set([...this.knownDevices.values()].filter((known) => known.host === address).map((known) => known.id));
+    for (const device of this.shelly?.devices ?? []) if (addressOf(device) === address) ids.add(device.id);
+    const hosts = new Set([address, ...[...ids].map((id) => this.configuredHostById.get(id))]);
+    return deviceConfigs(this.config).some((entry) => entry.host === address || (entry.device !== undefined ? ids.has(entry.device) : hosts.has(entry.host)));
+  }
+
   /** Hidden by the entry a host resolves to (by the id devices.json recorded for it, else host-only). */
   private isHiddenHost(host: string): boolean {
     return this.isHidden(this.knownByHost(host)?.id ?? '', host);
@@ -1074,6 +1171,8 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
     }
     let generation = this.generationByDevice.get(device.id) ?? 0;
     let accessories = buildShellyAccessories(this, device, generation);
+    if (blu && accessories.length === 0) this.bluWaiting.add(device.id);
+    else this.bluWaiting.delete(device.id);
     if (accessories.length === 0) {
       if (mapped.some(({ kind }) => kind === 'gas')) {
         this.log.info(`Shelly ${device.id} (${device.model}) at ${device.host} is a gas detector - Matter has no gas detector type; set its "Gas alarm shown as" option to expose the alarm as a smoke or CO alarm.`);
@@ -1161,7 +1260,7 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
         settled = true;
       }
       // Homebridge registers every accessory as reachable: an unknown alarm must not read as all clear until the updates are attached.
-      this.setAlarmsKnown(device.id, attach.UUID, alarmsKnown(device, attach));
+      this.setAlarmsKnown(device.id, attach.UUID, alarmsKnown(device, attach, this.reportsArrive(device)));
       this.pendingUpdateAttach.push({ device, accessory: attach });
     }
     // Persist the identity generation (so rotations survive a lost accessory
