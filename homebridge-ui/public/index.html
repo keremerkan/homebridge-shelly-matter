@@ -302,7 +302,7 @@
     async function scan() {
       const button = document.getElementById('scan-btn');
       button.disabled = true;
-      status.textContent = 'Scanning for Shelly devices (a few seconds)...';
+      status.textContent = 'Scanning for Shelly devices (about 10 seconds)...';
       try {
         devices = await homebridge.request('/scan', { interfaceName: config.interfaceName });
         await showDevices('found');

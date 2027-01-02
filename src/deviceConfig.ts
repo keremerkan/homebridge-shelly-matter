@@ -108,13 +108,17 @@ export interface ShellyDeviceConfig {
 
 export function deviceConfigs(config: PlatformConfig): ShellyDeviceConfig[] {
   const list = config.devices;
-  return Array.isArray(list) ? (list.filter((entry) => entry !== null && typeof entry === 'object') as ShellyDeviceConfig[]) : [];
+  // An entry without id and address (an empty row of the settings form) names no device.
+  return Array.isArray(list) ? (list.filter((entry) => entry !== null && typeof entry === 'object' && (entry.device || entry.host)) as ShellyDeviceConfig[]) : [];
 }
 
-/** Entry for a device id; falls back to a host-only entry. */
+/** Device ids are compared without case: the Shelly app and web page show them in lower case. */
+export const sameDevice = (a: string | undefined, b: string): boolean => a?.toLowerCase() === b.toLowerCase();
+
+/** Entry for a device id (the exact spelling first: a hand-typed duplicate must not shadow the saved one); falls back to a host-only entry. */
 export function configForDevice(config: PlatformConfig, deviceId: string, host?: string): ShellyDeviceConfig | undefined {
   const entries = deviceConfigs(config);
-  return entries.find((entry) => entry.device === deviceId) ?? (host !== undefined ? entries.find((entry) => entry.device === undefined && entry.host === host) : undefined);
+  return entries.find((entry) => entry.device === deviceId) ?? entries.find((entry) => sameDevice(entry.device, deviceId)) ?? (host !== undefined ? entries.find((entry) => entry.device === undefined && entry.host === host) : undefined);
 }
 
 function findChannel(entry: ShellyDeviceConfig | undefined, match: (c: ShellyChannelConfig) => boolean): ShellyChannelConfig | undefined {

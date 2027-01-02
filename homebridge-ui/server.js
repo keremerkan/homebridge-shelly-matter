@@ -9,7 +9,7 @@ import { DATA_DIR, DEVICES_FILE, FORGET_FILE, interfaceNameOf, isShellyDiscovery
 import { MdnsScanner } from '../dist/shelly/mdnsScanner.js';
 import { applyView, deviceView } from './view.js';
 
-const SCAN_DURATION_MS = 5000;
+const SCAN_DURATION_MS = 10_000;
 const RPC_TIMEOUT_MS = 2500;
 const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 

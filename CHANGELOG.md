@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0-beta.4] - 2027-01-02
+
+### Fixed
+
+- Empty rows in the device list are ignored, and removed when the settings are saved.
+- A device added by hand with its id in lower case gets its settings, and is no longer listed twice after saving.
+- "Scan network" listens for 10 seconds instead of 5, so it misses fewer devices on larger networks.
+
 ## [0.12.0-beta.3] - 2027-01-01
 
 ### Fixed

@@ -1,4 +1,4 @@
-import { ACCESSORY_TYPES, ADDON_INDEX_MIN, channelConfig, channelHidden, clampOnRelayEnabled, configForDevice, defaultAccessoryType, deviceConfigs, deviceHidden, GAS_ALARM_MODES, gasAlarmMode, isSensorKind, isSplittableKind, METER_PHASES, METER_TOTAL_KIND, METER_TYPES, meterConfig, powerMeteringEnabled, resolveAccessoryType, resolveMeterType, splitChannelsEnabled, vibrationAsMotionEnabled, VIRTUAL_THERMOSTAT_INDEX, virtualThermostatConfig } from '../dist/deviceConfig.js';
+import { ACCESSORY_TYPES, ADDON_INDEX_MIN, channelConfig, channelHidden, clampOnRelayEnabled, configForDevice, defaultAccessoryType, deviceConfigs, deviceHidden, GAS_ALARM_MODES, gasAlarmMode, isSensorKind, isSplittableKind, METER_PHASES, METER_TOTAL_KIND, METER_TYPES, meterConfig, powerMeteringEnabled, resolveAccessoryType, resolveMeterType, sameDevice, splitChannelsEnabled, vibrationAsMotionEnabled, VIRTUAL_THERMOSTAT_INDEX, virtualThermostatConfig } from '../dist/deviceConfig.js';
 
 /**
  * The settings table's view/apply logic, computed with the plugin's own config
@@ -131,7 +131,7 @@ export function applyView({ config, devices, selections, forgotten } = {}) {
   const forgottenIds = new Set(forgottenList.map((device) => device.id));
   const forgottenHosts = new Set(forgottenList.map((device) => device.host).filter(Boolean));
   const rebuilt = deviceConfigs(platformConfig).filter((e) => {
-    if (e.device && (listedIds.has(e.device) || forgottenIds.has(e.device))) return false;
+    if (e.device && [...listedIds, ...forgottenIds].some((id) => sameDevice(e.device, id))) return false;
     if (!e.device && e.host && forgottenHosts.has(e.host)) return false;
     if (!e.device && e.host && listedHosts.has(e.host)) return false;
     return true;

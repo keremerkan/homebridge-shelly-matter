@@ -1110,8 +1110,7 @@ export class ShellyMatterPlatform implements DynamicPlatformPlugin {
   private isConfigured(address: string): boolean {
     const ids = new Set([...this.knownDevices.values()].filter((known) => known.host === address).map((known) => known.id));
     for (const device of this.shelly?.devices ?? []) if (addressOf(device) === address) ids.add(device.id);
-    const hosts = new Set([address, ...[...ids].map((id) => this.configuredHostById.get(id))]);
-    return deviceConfigs(this.config).some((entry) => entry.host === address || (entry.device !== undefined ? ids.has(entry.device) : hosts.has(entry.host)));
+    return deviceConfigs(this.config).some((entry) => entry.host === address) || [...ids].some((id) => configForDevice(this.config, id, this.configuredHostById.get(id)) !== undefined);
   }
 
   /** Hidden by the entry a host resolves to (by the id devices.json recorded for it, else host-only). */
